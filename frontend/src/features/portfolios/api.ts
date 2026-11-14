@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet, apiPost, apiPut } from '@/api/client'
+import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 
 // Mirrors com.rijk.portfolio.PortfolioResponse.
 export type Portfolio = {
@@ -61,6 +61,19 @@ export function useUpdatePortfolio(id: number) {
       // The server already returned the new version: put it straight into the cache...
       queryClient.setQueryData(portfolioKeys.detail(id), updated)
       // ...and refetch the list, whose sort order may have changed with the name.
+      return queryClient.invalidateQueries({ queryKey: portfolioKeys.list() })
+    },
+  })
+}
+
+export function useDeletePortfolio() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => apiDelete(`/api/portfolios/${id}`),
+    onSuccess: (_, id) => {
+      // Drop the deleted item from the cache entirely (refetching it would only give a 404)...
+      queryClient.removeQueries({ queryKey: portfolioKeys.detail(id) })
+      // ...and refetch the list so the row disappears.
       return queryClient.invalidateQueries({ queryKey: portfolioKeys.list() })
     },
   })

@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { usePortfolios } from './api'
+import { DeletePortfolioButton } from './DeletePortfolioButton'
 
 export function PortfoliosPage() {
   // No subscribe/unsubscribe, no async pipe: the hook re-renders this component when the data arrives.
@@ -48,6 +49,7 @@ export function PortfoliosPage() {
                   <Button variant="ghost" size="sm" asChild>
                     <Link to={`/portfolios/${p.id}/edit`}>Edit</Link>
                   </Button>
+                  <DeletePortfolioButton portfolio={p} />
                 </TableCell>
               </TableRow>
             ))}
