@@ -1,7 +1,10 @@
 import { NavLink, Outlet } from 'react-router'
 import { cn } from '@/lib/utils'
 
-const links = [{ to: '/health', label: 'Health' }]
+const links = [
+  { to: '/portfolios', label: 'Portfolios' },
+  { to: '/health', label: 'Health' },
+]
 
 // The shell shared by every page. <Outlet /> is where the matched child route renders.
 export function AppLayout() {

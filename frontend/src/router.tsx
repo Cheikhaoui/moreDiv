@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { RouteError } from '@/components/layout/RouteError'
 import { HealthPage } from '@/features/health/HealthPage'
+import { PortfoliosPage } from '@/features/portfolios/PortfoliosPage'
 
 // Like Angular's `Routes` array: a tree of URL segments -> components.
 // `children` render inside the parent's <Outlet /> (Angular: <router-outlet>).
@@ -12,7 +13,8 @@ export const router = createBrowserRouter([
     element: <AppLayout />,
     errorElement: <RouteError />,
     children: [
-      { index: true, element: <Navigate to="/health" replace /> },
+      { index: true, element: <Navigate to="/portfolios" replace /> },
+      { path: 'portfolios', element: <PortfoliosPage /> },
       { path: 'health', element: <HealthPage /> },
     ],
   },
