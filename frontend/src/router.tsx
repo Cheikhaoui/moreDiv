@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { RouteError } from '@/components/layout/RouteError'
 import { HealthPage } from '@/features/health/HealthPage'
+import { EditPortfolioPage } from '@/features/portfolios/EditPortfolioPage'
 import { NewPortfolioPage } from '@/features/portfolios/NewPortfolioPage'
 import { PortfoliosPage } from '@/features/portfolios/PortfoliosPage'
 
@@ -17,6 +18,7 @@ export const router = createBrowserRouter([
       { index: true, element: <Navigate to="/portfolios" replace /> },
       { path: 'portfolios', element: <PortfoliosPage /> },
       { path: 'portfolios/new', element: <NewPortfolioPage /> },
+      { path: 'portfolios/:id/edit', element: <EditPortfolioPage /> },
       { path: 'health', element: <HealthPage /> },
     ],
   },

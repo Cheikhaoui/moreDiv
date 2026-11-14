@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet, apiPost } from '@/api/client'
+import { apiGet, apiPost, apiPut } from '@/api/client'
 
 // Mirrors com.rijk.portfolio.PortfolioResponse.
 export type Portfolio = {
@@ -12,19 +12,6 @@ export type Portfolio = {
   updatedAt: string
 }
 
-// All cache keys for this feature in one place. Invalidating `portfolioKeys.all`
-// refreshes every portfolio query at once (list, single item, ...).
-export const portfolioKeys = {
-  all: ['portfolios'] as const,
-}
-
-export function usePortfolios() {
-  return useQuery({
-    queryKey: portfolioKeys.all,
-    queryFn: () => apiGet<Portfolio[]>('/api/portfolios'),
-  })
-}
-
 // Mirrors com.rijk.portfolio.PortfolioRequest.
 export type PortfolioInput = {
   name: string
@@ -33,13 +20,48 @@ export type PortfolioInput = {
   marginEnabled: boolean
 }
 
+// All cache keys for this feature in one place. Keys are hierarchical arrays:
+// invalidating `portfolioKeys.all` (['portfolios']) also hits ['portfolios', 'list'] and ['portfolios', 7].
+export const portfolioKeys = {
+  all: ['portfolios'] as const,
+  list: () => [...portfolioKeys.all, 'list'] as const,
+  detail: (id: number) => [...portfolioKeys.all, id] as const,
+}
+
+export function usePortfolios() {
+  return useQuery({
+    queryKey: portfolioKeys.list(),
+    queryFn: () => apiGet<Portfolio[]>('/api/portfolios'),
+  })
+}
+
+export function usePortfolio(id: number) {
+  return useQuery({
+    queryKey: portfolioKeys.detail(id),
+    queryFn: () => apiGet<Portfolio>(`/api/portfolios/${id}`),
+  })
+}
+
 // useMutation = a write (POST/PUT/DELETE). Unlike useQuery it doesn't run on render;
 // it runs when you call `mutate(...)`, and gives you isPending / error for that call.
 export function useCreatePortfolio() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: PortfolioInput) => apiPost<Portfolio>('/api/portfolios', input),
-    // Mark the cached list as stale so it refetches: the new portfolio shows up without a reload.
+    // Mark cached portfolio data as stale so it refetches: the new one shows up without a reload.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioKeys.all }),
+  })
+}
+
+export function useUpdatePortfolio(id: number) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: PortfolioInput) => apiPut<Portfolio>(`/api/portfolios/${id}`, input),
+    onSuccess: (updated) => {
+      // The server already returned the new version: put it straight into the cache...
+      queryClient.setQueryData(portfolioKeys.detail(id), updated)
+      // ...and refetch the list, whose sort order may have changed with the name.
+      return queryClient.invalidateQueries({ queryKey: portfolioKeys.list() })
+    },
   })
 }

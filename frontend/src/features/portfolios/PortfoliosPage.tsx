@@ -31,6 +31,7 @@ export function PortfoliosPage() {
               <TableHead>Broker</TableHead>
               <TableHead>Currency</TableHead>
               <TableHead>Margin</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -42,6 +43,11 @@ export function PortfoliosPage() {
                 <TableCell>{p.baseCurrency}</TableCell>
                 <TableCell>
                   {p.marginEnabled ? <Badge>Enabled</Badge> : <Badge variant="outline">Off</Badge>}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link to={`/portfolios/${p.id}/edit`}>Edit</Link>
+                  </Button>
                 </TableCell>
               </TableRow>
             ))}
