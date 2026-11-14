@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: rijk-postgres
+    environment:
+      POSTGRES_DB: rijk
+      POSTGRES_USER: rijk
+      POSTGRES_PASSWORD: rijk
+    ports:
+      # Host port 5433 avoids clashing with other local Postgres instances.
+      - "${RIJK_DB_PORT:-5433}:5432"
+    volumes:
+      # Postgres 18+ images keep data under /var/lib/postgresql/<major>/, so mount the parent dir.
+      - rijk-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rijk -d rijk"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  rijk-pgdata:
