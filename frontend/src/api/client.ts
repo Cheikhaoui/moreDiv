@@ -27,6 +27,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Field -> message map from a failed request (empty if none). */
+export function fieldErrorsOf(error: unknown): Record<string, string> {
+  return error instanceof ApiError ? error.fieldErrors : {}
+}
+
+/** The message to show above a form, when the error isn't tied to a specific field. */
+export function generalErrorOf(error: unknown): string | null {
+  if (!error) return null
+  if (Object.keys(fieldErrorsOf(error)).length > 0) return null
+  return error instanceof Error ? error.message : 'Something went wrong'
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, {
     method,

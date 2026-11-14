@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
-import { apiGet } from '@/api/client'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiDelete, apiGet, apiPost } from '@/api/client'
 import { portfolioKeys } from './api'
 
 // Decimals arrive as strings (the backend serializes BigDecimal as JSON strings). Keep them as strings:
@@ -76,5 +76,37 @@ export function useCash(portfolioId: number) {
   return useQuery({
     queryKey: ledgerKeys.cash(portfolioId),
     queryFn: () => apiGet<CashBalance[]>(`/api/portfolios/${portfolioId}/cash`),
+  })
+}
+
+// Mirrors com.rijk.portfolio.HoldingRequest.
+export type HoldingInput = {
+  symbol: string
+  exchange: string
+  isin: string
+  name: string
+  currency: string
+  assetType: AssetType
+}
+
+// Any ledger write can change holdings, transactions and cash, so refresh everything under the portfolio.
+function useInvalidatePortfolio(portfolioId: number) {
+  const queryClient = useQueryClient()
+  return () => queryClient.invalidateQueries({ queryKey: portfolioKeys.detail(portfolioId) })
+}
+
+export function useCreateHolding(portfolioId: number) {
+  const invalidate = useInvalidatePortfolio(portfolioId)
+  return useMutation({
+    mutationFn: (input: HoldingInput) => apiPost<Holding>(`/api/portfolios/${portfolioId}/holdings`, input),
+    onSuccess: invalidate,
+  })
+}
+
+export function useDeleteHolding(portfolioId: number) {
+  const invalidate = useInvalidatePortfolio(portfolioId)
+  return useMutation({
+    mutationFn: (holdingId: number) => apiDelete(`/api/portfolios/${portfolioId}/holdings/${holdingId}`),
+    onSuccess: invalidate,
   })
 }

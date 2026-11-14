@@ -1,10 +1,12 @@
+import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatMoney, formatQuantity, signOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { useHoldings } from './ledgerApi'
+import { useDeleteHolding, useHoldings } from './ledgerApi'
 
 export function HoldingsTable({ portfolioId }: { portfolioId: number }) {
   const { data: holdings, isPending, isError, error } = useHoldings(portfolioId)
+  const deleteHolding = useDeleteHolding(portfolioId)
 
   if (isPending) return <p className="text-muted-foreground">Loading holdings…</p>
   if (isError) return <p className="text-destructive">Could not load holdings: {error.message}</p>
@@ -19,6 +21,7 @@ export function HoldingsTable({ portfolioId }: { portfolioId: number }) {
           <TableHead className="text-right">Avg cost</TableHead>
           <TableHead className="text-right">Cost basis</TableHead>
           <TableHead className="text-right">Realized</TableHead>
+          <TableHead />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -40,6 +43,13 @@ export function HoldingsTable({ portfolioId }: { portfolioId: number }) {
               <TableCell className="text-right tabular-nums">{closed ? '—' : formatMoney(h.costBasis, h.currency)}</TableCell>
               <TableCell className={cn('text-right tabular-nums', signOf(h.realizedGain) < 0 && 'text-destructive')}>
                 {formatMoney(h.realizedGain, h.currency)}
+              </TableCell>
+              <TableCell className="text-right">
+                <ConfirmDeleteButton
+                  title={`Delete ${h.symbol}?`}
+                  description="This also deletes all of its buy and sell transactions, which changes your cash balance."
+                  onConfirm={() => deleteHolding.mutateAsync(h.id)}
+                />
               </TableCell>
             </TableRow>
           )

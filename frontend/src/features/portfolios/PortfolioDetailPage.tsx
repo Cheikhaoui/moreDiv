@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router'
 import { Section } from '@/components/common/Section'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { AddHoldingDialog } from './AddHoldingDialog'
 import { usePortfolio } from './api'
 import { CashSummary } from './CashSummary'
 import { HoldingsTable } from './HoldingsTable'
@@ -38,7 +39,7 @@ export function PortfolioDetailPage() {
       <Section title="Cash">
         <CashSummary portfolioId={id} />
       </Section>
-      <Section title="Holdings">
+      <Section title="Holdings" action={<AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />}>
         <HoldingsTable portfolioId={id} />
       </Section>
       <Section title="Transactions">

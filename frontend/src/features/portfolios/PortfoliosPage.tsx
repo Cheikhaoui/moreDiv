@@ -2,12 +2,13 @@ import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { usePortfolios } from './api'
-import { DeletePortfolioButton } from './DeletePortfolioButton'
+import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
+import { useDeletePortfolio, usePortfolios } from './api'
 
 export function PortfoliosPage() {
   // No subscribe/unsubscribe, no async pipe: the hook re-renders this component when the data arrives.
   const { data: portfolios, isPending, isError, error } = usePortfolios()
+  const deletePortfolio = useDeletePortfolio()
 
   return (
     <div className="flex flex-col gap-6">
@@ -51,7 +52,11 @@ export function PortfoliosPage() {
                   <Button variant="ghost" size="sm" asChild>
                     <Link to={`/portfolios/${p.id}/edit`}>Edit</Link>
                   </Button>
-                  <DeletePortfolioButton portfolio={p} />
+                  <ConfirmDeleteButton
+                    title={`Delete “${p.name}”?`}
+                    description="This also deletes all of its holdings, transactions and dividend records. It cannot be undone."
+                    onConfirm={() => deletePortfolio.mutateAsync(p.id)}
+                  />
                 </TableCell>
               </TableRow>
             ))}

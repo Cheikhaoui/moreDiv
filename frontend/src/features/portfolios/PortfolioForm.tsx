@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { ApiError } from '@/api/client'
+import { fieldErrorsOf, generalErrorOf } from '@/api/client'
+import { Field } from '@/components/common/Field'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -34,8 +35,8 @@ export function PortfolioForm({ initialValues, submitLabel, isSubmitting, error,
   }
 
   // Derived values are just variables computed on every render, no computed() needed.
-  const fieldErrors = error instanceof ApiError ? error.fieldErrors : {}
-  const generalError = error && Object.keys(fieldErrors).length === 0 ? error.message : null
+  const fieldErrors = fieldErrorsOf(error)
+  const generalError = generalErrorOf(error)
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
@@ -93,21 +94,5 @@ export function PortfolioForm({ initialValues, submitLabel, isSubmitting, error,
         </Button>
       </div>
     </form>
-  )
-}
-
-// `children` is whatever is nested between <Field> and </Field>, like Angular's <ng-content>.
-function Field({ id, label, error, children }: {
-  id: string
-  label: string
-  error?: string
-  children: ReactNode
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-    </div>
   )
 }
