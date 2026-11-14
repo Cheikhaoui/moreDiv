@@ -110,3 +110,35 @@ export function useDeleteHolding(portfolioId: number) {
     onSuccess: invalidate,
   })
 }
+
+// Mirrors com.rijk.portfolio.TransactionRequest. Decimals are sent as strings; fields that don't
+// apply to the type are left undefined, and JSON.stringify drops them from the body.
+export type TransactionInput = {
+  type: TransactionType
+  tradeDate: string
+  holdingId?: number
+  quantity?: string
+  price?: string
+  fee?: string
+  amount?: string
+  currency?: string
+  note?: string
+}
+
+export const isTrade = (type: TransactionType) => type === 'BUY' || type === 'SELL'
+
+export function useCreateTransaction(portfolioId: number) {
+  const invalidate = useInvalidatePortfolio(portfolioId)
+  return useMutation({
+    mutationFn: (input: TransactionInput) => apiPost<Transaction>(`/api/portfolios/${portfolioId}/transactions`, input),
+    onSuccess: invalidate,
+  })
+}
+
+export function useDeleteTransaction(portfolioId: number) {
+  const invalidate = useInvalidatePortfolio(portfolioId)
+  return useMutation({
+    mutationFn: (transactionId: number) => apiDelete(`/api/portfolios/${portfolioId}/transactions/${transactionId}`),
+    onSuccess: invalidate,
+  })
+}

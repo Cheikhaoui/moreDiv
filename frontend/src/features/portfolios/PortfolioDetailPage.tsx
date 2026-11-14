@@ -3,6 +3,7 @@ import { Section } from '@/components/common/Section'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AddHoldingDialog } from './AddHoldingDialog'
+import { AddTransactionDialog } from './AddTransactionDialog'
 import { usePortfolio } from './api'
 import { CashSummary } from './CashSummary'
 import { HoldingsTable } from './HoldingsTable'
@@ -42,7 +43,7 @@ export function PortfolioDetailPage() {
       <Section title="Holdings" action={<AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />}>
         <HoldingsTable portfolioId={id} />
       </Section>
-      <Section title="Transactions">
+      <Section title="Transactions" action={<AddTransactionDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
         <TransactionsTable portfolioId={id} />
       </Section>
     </div>

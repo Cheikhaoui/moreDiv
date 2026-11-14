@@ -1,11 +1,13 @@
+import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatDate, formatMoney, formatQuantity, signOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { TRANSACTION_LABELS, useTransactions } from './ledgerApi'
+import { TRANSACTION_LABELS, useDeleteTransaction, useTransactions } from './ledgerApi'
 
 export function TransactionsTable({ portfolioId }: { portfolioId: number }) {
   const { data: transactions, isPending, isError, error } = useTransactions(portfolioId)
+  const deleteTransaction = useDeleteTransaction(portfolioId)
 
   if (isPending) return <p className="text-muted-foreground">Loading transactions…</p>
   if (isError) return <p className="text-destructive">Could not load transactions: {error.message}</p>
@@ -19,6 +21,7 @@ export function TransactionsTable({ portfolioId }: { portfolioId: number }) {
           <TableHead>Type</TableHead>
           <TableHead>Details</TableHead>
           <TableHead className="text-right">Amount</TableHead>
+          <TableHead />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -42,6 +45,13 @@ export function TransactionsTable({ portfolioId }: { portfolioId: number }) {
             </TableCell>
             <TableCell className={cn('text-right tabular-nums', signOf(t.amount) < 0 && 'text-destructive')}>
               {formatMoney(t.amount, t.currency)}
+            </TableCell>
+            <TableCell className="text-right">
+              <ConfirmDeleteButton
+                title={`Delete this ${TRANSACTION_LABELS[t.type].toLowerCase()}?`}
+                description="Transactions can't be edited: delete it and add it again with the right values."
+                onConfirm={() => deleteTransaction.mutateAsync(t.id)}
+              />
             </TableCell>
           </TableRow>
         ))}
