@@ -1,4 +1,6 @@
+import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { usePortfolios } from './api'
 
@@ -8,7 +10,13 @@ export function PortfoliosPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Portfolios</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-semibold tracking-tight">Portfolios</h1>
+        {/* asChild: the Button styles its child <Link> instead of rendering its own <button>. */}
+        <Button asChild>
+          <Link to="/portfolios/new">New portfolio</Link>
+        </Button>
+      </div>
 
       {/* Early states first. In JSX, `cond && <X />` is Angular's @if. */}
       {isPending && <p className="text-muted-foreground">Loading…</p>}
