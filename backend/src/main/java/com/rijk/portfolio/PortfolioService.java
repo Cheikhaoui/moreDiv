@@ -57,6 +57,12 @@ class PortfolioService {
         repository.delete(find(id));
     }
 
+    /** For the other services in this feature: the current user's portfolio, or 404. */
+    @Transactional(readOnly = true)
+    Portfolio requireOwned(long id) {
+        return find(id);
+    }
+
     private Portfolio find(long id) {
         // Another user's portfolio is reported as "not found", never "forbidden", so ids don't leak.
         return repository.findByIdAndUserId(id, currentUser.id())

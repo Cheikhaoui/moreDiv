@@ -1,0 +1,75 @@
+package com.rijk.portfolio;
+
+import static java.util.stream.Collectors.groupingBy;
+import static java.util.stream.Collectors.mapping;
+import static java.util.stream.Collectors.toList;
+
+import java.util.List;
+import java.util.Locale;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@Transactional
+class HoldingService {
+
+    private final PortfolioService portfolios;
+    private final HoldingRepository holdings;
+    private final TransactionRepository transactions;
+
+    HoldingService(PortfolioService portfolios, HoldingRepository holdings, TransactionRepository transactions) {
+        this.portfolios = portfolios;
+        this.holdings = holdings;
+        this.transactions = transactions;
+    }
+
+    /** All holdings, including closed ones (quantity 0), each with its position replayed from the ledger. */
+    @Transactional(readOnly = true)
+    List<HoldingResponse> list(long portfolioId) {
+        portfolios.requireOwned(portfolioId);
+        var tradesByHolding = transactions.findByPortfolioIdOrderByTradeDateDescIdDesc(portfolioId).stream()
+                .filter(t -> t.getType().isTrade())
+                .collect(groupingBy(PortfolioTransaction::getHoldingId, mapping(PortfolioTransaction::toTrade, toList())));
+
+        return holdings.findByPortfolioIdOrderBySymbolAsc(portfolioId).stream()
+                .map(h -> HoldingResponse.from(h, LedgerCalculator.position(tradesByHolding.getOrDefault(h.getId(), List.of()))))
+                .toList();
+    }
+
+    HoldingResponse create(long portfolioId, HoldingRequest request) {
+        portfolios.requireOwned(portfolioId);
+        String symbol = request.symbol().strip().toUpperCase(Locale.ROOT);
+        String exchange = upperOrNull(request.exchange());
+        if (holdings.existsSymbol(portfolioId, symbol, exchange)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This portfolio already has " + symbol + (exchange == null ? "" : " on " + exchange));
+        }
+        var holding = holdings.saveAndFlush(new Holding(portfolioId, symbol, exchange, upperOrNull(request.isin()),
+                blankToNull(request.name()), request.currency(),
+                request.assetType() == null ? AssetType.STOCK : request.assetType()));
+        return HoldingResponse.from(holding, LedgerCalculator.position(List.of()));
+    }
+
+    /** Also deletes the holding's transactions (ON DELETE CASCADE). */
+    void delete(long portfolioId, long holdingId) {
+        portfolios.requireOwned(portfolioId);
+        holdings.delete(require(portfolioId, holdingId));
+    }
+
+    @Transactional(readOnly = true)
+    Holding require(long portfolioId, long holdingId) {
+        return holdings.findByIdAndPortfolioId(holdingId, portfolioId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Holding " + holdingId + " not found"));
+    }
+
+    private static String upperOrNull(String s) {
+        String v = blankToNull(s);
+        return v == null ? null : v.toUpperCase(Locale.ROOT);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.strip();
+    }
+}
