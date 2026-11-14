@@ -4,6 +4,7 @@ import { RouteError } from '@/components/layout/RouteError'
 import { HealthPage } from '@/features/health/HealthPage'
 import { EditPortfolioPage } from '@/features/portfolios/EditPortfolioPage'
 import { NewPortfolioPage } from '@/features/portfolios/NewPortfolioPage'
+import { PortfolioDetailPage } from '@/features/portfolios/PortfolioDetailPage'
 import { PortfoliosPage } from '@/features/portfolios/PortfoliosPage'
 
 // Like Angular's `Routes` array: a tree of URL segments -> components.
@@ -18,6 +19,7 @@ export const router = createBrowserRouter([
       { index: true, element: <Navigate to="/portfolios" replace /> },
       { path: 'portfolios', element: <PortfoliosPage /> },
       { path: 'portfolios/new', element: <NewPortfolioPage /> },
+      { path: 'portfolios/:id', element: <PortfolioDetailPage /> },
       { path: 'portfolios/:id/edit', element: <EditPortfolioPage /> },
       { path: 'health', element: <HealthPage /> },
     ],

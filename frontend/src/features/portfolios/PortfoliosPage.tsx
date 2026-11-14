@@ -39,7 +39,9 @@ export function PortfoliosPage() {
             {/* .map() is Angular's @for; `key` is its `track`, so React can tell rows apart between renders. */}
             {portfolios.map((p) => (
               <TableRow key={p.id}>
-                <TableCell className="font-medium">{p.name}</TableCell>
+                <TableCell className="font-medium">
+                  <Link to={`/portfolios/${p.id}`} className="hover:underline">{p.name}</Link>
+                </TableCell>
                 <TableCell>{p.broker ?? '—'}</TableCell>
                 <TableCell>{p.baseCurrency}</TableCell>
                 <TableCell>

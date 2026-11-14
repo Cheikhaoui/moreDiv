@@ -1,0 +1,80 @@
+import { useQuery } from '@tanstack/react-query'
+import { apiGet } from '@/api/client'
+import { portfolioKeys } from './api'
+
+// Decimals arrive as strings (the backend serializes BigDecimal as JSON strings). Keep them as strings:
+// format them for display, send them back as-is, and never do money math in the browser.
+
+// Mirrors com.rijk.portfolio.HoldingResponse.
+export type Holding = {
+  id: number
+  symbol: string
+  exchange: string | null
+  isin: string | null
+  name: string | null
+  currency: string
+  assetType: AssetType
+  quantity: string
+  costBasis: string
+  averageCost: string
+  realizedGain: string
+}
+
+export type AssetType = 'STOCK' | 'ETF' | 'REIT' | 'FUND'
+export type TransactionType = 'BUY' | 'SELL' | 'DEPOSIT' | 'WITHDRAWAL' | 'FEE' | 'MARGIN_INTEREST'
+
+export const TRANSACTION_LABELS: Record<TransactionType, string> = {
+  BUY: 'Buy',
+  SELL: 'Sell',
+  DEPOSIT: 'Deposit',
+  WITHDRAWAL: 'Withdrawal',
+  FEE: 'Fee',
+  MARGIN_INTEREST: 'Margin interest',
+}
+
+// Mirrors com.rijk.portfolio.TransactionResponse.
+export type Transaction = {
+  id: number
+  type: TransactionType
+  tradeDate: string
+  holdingId: number | null
+  symbol: string | null
+  quantity: string | null
+  price: string | null
+  fee: string
+  amount: string
+  currency: string
+  fxRate: string
+  note: string | null
+}
+
+export type CashBalance = { currency: string; balance: string }
+
+// Nested under the portfolio's own key (['portfolios', id, ...]), so invalidating
+// portfolioKeys.detail(id) refreshes the portfolio and all of its ledger data in one call.
+export const ledgerKeys = {
+  holdings: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'holdings'] as const,
+  transactions: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'transactions'] as const,
+  cash: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'cash'] as const,
+}
+
+export function useHoldings(portfolioId: number) {
+  return useQuery({
+    queryKey: ledgerKeys.holdings(portfolioId),
+    queryFn: () => apiGet<Holding[]>(`/api/portfolios/${portfolioId}/holdings`),
+  })
+}
+
+export function useTransactions(portfolioId: number) {
+  return useQuery({
+    queryKey: ledgerKeys.transactions(portfolioId),
+    queryFn: () => apiGet<Transaction[]>(`/api/portfolios/${portfolioId}/transactions`),
+  })
+}
+
+export function useCash(portfolioId: number) {
+  return useQuery({
+    queryKey: ledgerKeys.cash(portfolioId),
+    queryFn: () => apiGet<CashBalance[]>(`/api/portfolios/${portfolioId}/cash`),
+  })
+}
