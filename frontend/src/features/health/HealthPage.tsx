@@ -8,8 +8,8 @@ export function HealthPage() {
   const { data, isPending, isError, error, refetch, isFetching } = useHealth()
 
   return (
-    <main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6">
-      <h1 className="text-3xl font-semibold tracking-tight">Rijk</h1>
+    <div className="mx-auto flex max-w-md flex-col gap-6">
+      <h1 className="text-2xl font-semibold tracking-tight">Health</h1>
       <Card>
         <CardHeader>
           <CardTitle>Backend health</CardTitle>
@@ -38,7 +38,7 @@ export function HealthPage() {
           </Button>
         </CardContent>
       </Card>
-    </main>
+    </div>
   )
 }
 
