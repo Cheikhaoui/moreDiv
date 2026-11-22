@@ -13,7 +13,8 @@ import java.time.LocalDate;
 /**
  * Which fields are needed depends on {@code type}; the service checks that and reports field errors.
  * <ul>
- *   <li>BUY / SELL: holdingId, quantity, price, optional fee. Currency is the holding's.</li>
+ *   <li>BUY / SELL: holdingId, quantity, price, optional fee. Currency is the holding's; for a GBP holding
+ *       the price may be given in pence with priceCurrency "GBX". The fee is always in the holding's currency.</li>
  *   <li>DEPOSIT / WITHDRAWAL / FEE / MARGIN_INTEREST: a positive amount (the sign comes from the type),
  *       optional currency (defaults to the portfolio's base currency).</li>
  * </ul>
@@ -29,5 +30,7 @@ record TransactionRequest(
         @Positive @Digits(integer = 15, fraction = 4) BigDecimal amount,
         @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter ISO currency code, e.g. EUR") String currency,
         @Positive @Digits(integer = 10, fraction = 10) BigDecimal fxRate,
-        @Size(max = 500) String note) {
+        @Size(max = 500) String note,
+        // Unit of `price` when it differs from the holding's currency: "GBX" = pence for a GBP holding.
+        @Pattern(regexp = "[A-Za-z]{3}", message = "must be a 3-letter currency code, e.g. GBX") String priceCurrency) {
 }

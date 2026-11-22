@@ -5,6 +5,7 @@ import com.morediv.portfolio.LedgerCalculator.InsufficientQuantityException;
 import com.morediv.portfolio.LedgerCalculator.Trade;
 import com.morediv.shared.ApiErrors;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,20 +93,28 @@ class TransactionService {
             throw ApiErrors.invalid("currency", "must be " + holding.getCurrency() + ", the currency of " + holding.getSymbol());
         }
         BigDecimal fee = r.fee() == null ? BigDecimal.ZERO : r.fee();
+        BigDecimal price;
+        try {
+            price = PriceUnits.toHoldingCurrency(r.price(), r.priceCurrency(), holding.getCurrency());
+        } catch (IllegalArgumentException e) {
+            throw ApiErrors.invalid("priceCurrency", e.getMessage());
+        }
 
         // Replay the holding's ledger with the new trade added; it goes last among same-day trades.
         var trades = new ArrayList<Trade>(transactions.findByHoldingId(holding.getId()).stream()
                 .map(PortfolioTransaction::toTrade).toList());
-        trades.add(new Trade(Long.MAX_VALUE, r.tradeDate(), r.type(), r.quantity(), r.price(), fee));
+        trades.add(new Trade(Long.MAX_VALUE, r.tradeDate(), r.type(), r.quantity(), price, fee));
         try {
             LedgerCalculator.position(trades);
         } catch (InsufficientQuantityException e) {
             throw ApiErrors.invalid("quantity", e.getMessage());
         }
 
-        BigDecimal amount = LedgerCalculator.cashImpact(r.type(), r.quantity(), r.price(), fee, null);
-        return new PortfolioTransaction(portfolioId, holding.getId(), r.type(), r.tradeDate(), r.quantity(), r.price(),
-                amount, fee, holding.getCurrency(), fxRate(r), blankToNull(r.note()));
+        BigDecimal amount = LedgerCalculator.cashImpact(r.type(), r.quantity(), price, fee, null);
+        // Store at the columns' scale so this response matches what a later GET reads back.
+        return new PortfolioTransaction(portfolioId, holding.getId(), r.type(), r.tradeDate(),
+                r.quantity().setScale(8, RoundingMode.HALF_EVEN), price.setScale(8, RoundingMode.HALF_EVEN),
+                amount, LedgerCalculator.money(fee), holding.getCurrency(), fxRate(r), blankToNull(r.note()));
     }
 
     private PortfolioTransaction cashMovement(Portfolio portfolio, TransactionRequest r) {

@@ -142,6 +142,25 @@ class LedgerApiIntegrationTest {
     }
 
     @Test
+    void londonPricesMayBeEnteredInPence() {
+        // 160 HSBC at 1,302 pence, fee £3: stored in pounds
+        var hsbc = post(base + "/holdings", Map.of("symbol", "HSBA.L", "currency", "GBP", "initialBuy",
+                Map.of("tradeDate", "2026-01-10", "quantity", "160", "price", "1302", "fee", "3", "priceCurrency", "GBX")), 201);
+
+        assertThat(hsbc.get("averageCost")).isEqualTo("13.03875000"); // (2083.20 + 3) / 160
+        assertThat(hsbc.get("costBasis")).isEqualTo("2086.2000");
+
+        var sell = post(base + "/transactions", Map.of("type", "SELL", "holdingId", id(hsbc), "tradeDate", "2026-02-10",
+                "quantity", "10", "price", "1400", "priceCurrency", "GBX"), 201);
+        assertThat(sell.get("price")).isEqualTo("14.00000000");
+        assertThat(sell.get("amount")).isEqualTo("140.0000");
+
+        var wrongUnit = post(base + "/transactions", Map.of("type", "BUY", "holdingId", id(hsbc), "tradeDate", "2026-02-10",
+                "quantity", "1", "price", "13", "priceCurrency", "EUR"), 422);
+        assertThat(errors(wrongUnit)).containsEntry("priceCurrency", "must be GBP or GBX (pence)");
+    }
+
+    @Test
     void unknownPortfolioIsNotFound() {
         client.get().uri("/api/portfolios/999999/holdings").exchange().expectStatus().isNotFound();
     }

@@ -56,7 +56,7 @@ class HoldingService {
         if (buy != null) {
             // Same @Transactional method: if the buy fails, the holding is rolled back too.
             transactionService.create(portfolioId, new TransactionRequest(TransactionType.BUY, buy.tradeDate(),
-                    holding.getId(), buy.quantity(), buy.price(), buy.fee(), null, null, null, null));
+                    holding.getId(), buy.quantity(), buy.price(), buy.fee(), null, null, null, null, buy.priceCurrency()));
         }
         var trades = transactions.findByHoldingId(holding.getId()).stream().map(PortfolioTransaction::toTrade).toList();
         return HoldingResponse.from(holding, LedgerCalculator.position(trades));

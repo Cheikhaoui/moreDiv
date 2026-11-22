@@ -27,6 +27,8 @@ record HoldingRequest(
             @NotNull @PastOrPresent LocalDate tradeDate,
             @NotNull @Positive @Digits(integer = 12, fraction = 8) BigDecimal quantity,
             @NotNull @PositiveOrZero @Digits(integer = 12, fraction = 8) BigDecimal price,
-            @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal fee) {
+            @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal fee,
+            /** "GBX" when the price is in pence for a GBP holding; null = holding currency. */
+            @Pattern(regexp = "[A-Za-z]{3}", message = "must be a 3-letter currency code, e.g. GBX") String priceCurrency) {
     }
 }
