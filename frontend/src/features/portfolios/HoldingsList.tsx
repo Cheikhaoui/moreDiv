@@ -8,9 +8,10 @@ import { useDeleteHolding, useHoldingValuations, useHoldings, useTransactions } 
 import { EditHoldingDialog } from './EditHoldingDialog'
 import { TradeDialog } from './TradeDialog'
 import { TransactionList } from './TransactionList'
-import { PriceCell, ValueCell } from './ValueCell'
+import { DividendList } from './DividendList'
+import { DividendsCell, PriceCell, TotalCell, ValueCell } from './ValueCell'
 
-const COLUMNS = 6 // symbol, shares, cost, price, value, delete
+const COLUMNS = 8 // symbol, shares, cost, price, value, dividends, value + dividends, delete
 
 export function HoldingsList({ portfolioId }: { portfolioId: number }) {
   const { data: holdings, isPending, isError, error } = useHoldings(portfolioId)
@@ -45,6 +46,8 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
           <TableHead className="text-right">Cost</TableHead>
           <TableHead className="text-right">Price</TableHead>
           <TableHead className="text-right">Value</TableHead>
+          <TableHead className="text-right">Dividends</TableHead>
+          <TableHead className="text-right">Value + div.</TableHead>
           <TableHead />
         </TableRow>
       </TableHeader>
@@ -97,6 +100,16 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                   )}
                 </TableCell>
                 <TableCell className="text-right">
+                  {closed ? '—' : (
+                    <DividendsCell valuation={valuationById.get(h.id)} currency={h.currency} loading={valuations.isPending} />
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {closed ? '—' : (
+                    <TotalCell valuation={valuationById.get(h.id)} currency={h.currency} loading={valuations.isPending} />
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
                   <ConfirmDeleteButton
                     title={`Delete ${h.symbol}?`}
                     description="This also deletes all of its buy and sell transactions. It cannot be undone."
@@ -129,6 +142,9 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                         transactions={transactions.filter((t) => t.holdingId === h.id)}
                         emptyText="No buys or sells yet."
                       />
+                      {(valuationById.get(h.id)?.dividends.length ?? 0) > 0 && (
+                        <DividendList payments={valuationById.get(h.id)!.dividends} currency={h.currency} />
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -140,6 +156,9 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
       <TableCaption className="text-left">
         <strong>Cost</strong>: what you paid for the shares you still hold, fees included (avg = per share).{' '}
         <strong>Value</strong>: shares × current price, with the gain or loss if you sold today.{' '}
+        <strong>Dividends</strong>: gross dividends (before tax) for the shares you held on each ex-dividend date;
+        payment usually follows a few weeks later.{' '}
+        <strong>Value + div.</strong>: value plus dividends, with the total return (gain + dividends) underneath.{' '}
         Gains from shares already sold are under each holding. Prices from Yahoo Finance, may be delayed.
       </TableCaption>
     </Table>

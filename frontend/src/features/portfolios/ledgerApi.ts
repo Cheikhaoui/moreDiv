@@ -73,7 +73,23 @@ export type HoldingValuation = {
   marketValue: string | null
   unrealizedGain: string | null
   unrealizedGainPercent: string | null
+  /** Gross dividends since the first buy; null when the dividend history couldn't be loaded. */
+  dividendsReceived: string | null
+  valuePlusDividends: string | null
+  /** unrealizedGain + dividendsReceived */
+  totalReturn: string | null
+  totalReturnPercent: string | null
+  /** Individual payments, newest first. */
+  dividends: DividendPayment[]
   message: string | null
+}
+
+// Mirrors com.morediv.portfolio.DividendCalculator.Payment.
+export type DividendPayment = {
+  exDate: string
+  shares: string
+  perShare: string
+  amount: string
 }
 
 /** Current prices: loaded separately so the holdings table appears immediately and values fill in after. */
