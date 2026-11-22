@@ -8,6 +8,11 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 import com.anthropic.core.JsonValue;
+import com.anthropic.models.beta.messages.BetaCitationsWebSearchResultLocation;
+import com.anthropic.models.beta.messages.BetaContentBlock;
+import com.anthropic.models.beta.messages.BetaServerToolUseBlock;
+import com.anthropic.models.beta.messages.BetaTextBlock;
+import com.anthropic.models.beta.messages.BetaTextCitation;
 import com.anthropic.models.beta.messages.BetaToolUseBlock;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -25,7 +30,7 @@ class ClaudeInvestmentAdvisorTest {
             "No tobacco or weapons", Instant.now());
 
     private final AdvisorTools tools = mock(AdvisorTools.class);
-    private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build());
+    private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build(), true, "");
 
     @Test
     void requestHasTheToolsTheGoalsAndTheHistory() {
@@ -33,7 +38,7 @@ class ClaudeInvestmentAdvisorTest {
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.USER, "Hi"),
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.ASSISTANT, "Hello")));
 
-        var raw = ClaudeInvestmentAdvisor.params(c).build();
+        var raw = ClaudeInvestmentAdvisor.params(c, ClaudeInvestmentAdvisor.WebSearch.OFF).build();
 
         assertThat(raw.model().asString()).isEqualTo("claude-opus-5-5");
         assertThat(raw.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
@@ -64,7 +69,7 @@ class ClaudeInvestmentAdvisorTest {
 
     @Test
     void overallRequestHasAllPortfoliosAndTheirGoals() {
-        var params = ClaudeInvestmentAdvisor.params(overall()).build();
+        var params = ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF).build();
 
         assertThat(params.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
                 .containsExactly("get_all_portfolios", "get_stock_info", "search_stocks", "simulate_purchase");
@@ -90,6 +95,45 @@ class ClaudeInvestmentAdvisorTest {
         assertThat(foreign.isError()).contains(true);
         assertThat(foreign.content().orElseThrow().string().orElseThrow()).contains("Unknown portfolioId 99");
         assertThat(wrongTool.isError()).contains(true);
+    }
+
+    @Test
+    void webSearchIsAddedWithOrWithoutALimit() {
+        var unlimited = ClaudeInvestmentAdvisor.params(conversation(List.of()),
+                ClaudeInvestmentAdvisor.WebSearch.of(true, "")).build().tools().orElseThrow();
+        var limited = ClaudeInvestmentAdvisor.params(conversation(List.of()),
+                ClaudeInvestmentAdvisor.WebSearch.of(true, "5")).build().tools().orElseThrow();
+
+        assertThat(unlimited).hasSize(5);
+        var search = unlimited.getLast().webSearchTool20260209().orElseThrow();
+        assertThat(search.maxUses()).isEmpty();
+        assertThat(limited.getLast().webSearchTool20260209().orElseThrow().maxUses()).contains(5L);
+    }
+
+    @Test
+    void answerJoinsCitedTextAndListsSourcesOnce() {
+        var url = "https://www.allianz.com/en/investor_relations/results.html";
+        List<BetaContentBlock> content = List.of(
+                BetaContentBlock.ofText(BetaTextBlock.builder().text("Let me check the latest results.").citations(List.of()).build()),
+                BetaContentBlock.ofServerToolUse(BetaServerToolUseBlock.builder().id("srvtoolu_1")
+                        .name(BetaServerToolUseBlock.Name.WEB_SEARCH).input(JsonValue.from(Map.of("query", "Allianz Q3 2026"))).build()),
+                BetaContentBlock.ofText(BetaTextBlock.builder().text("Allianz reported ").citations(List.of()).build()),
+                BetaContentBlock.ofText(BetaTextBlock.builder().text("record Q3 operating profit").citations(List.of(
+                        cite(url, "Allianz Q3 2026 results"), cite(url, "Allianz Q3 2026 results"))).build()),
+                BetaContentBlock.ofText(BetaTextBlock.builder().text(".").citations(List.of()).build()));
+
+        assertThat(ClaudeInvestmentAdvisor.answer(content)).isEqualTo("""
+                Let me check the latest results.
+
+                Allianz reported record Q3 operating profit.
+
+                **Sources**
+                - [Allianz Q3 2026 results](<https://www.allianz.com/en/investor_relations/results.html>)""");
+    }
+
+    private static BetaTextCitation cite(String url, String title) {
+        return BetaTextCitation.ofWebSearchResultLocation(BetaCitationsWebSearchResultLocation.builder()
+                .url(url).title(title).citedText("...").encryptedIndex("x").build());
     }
 
     @Test

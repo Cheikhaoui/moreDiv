@@ -99,8 +99,9 @@ export function Chat({ scope, messages, disabled, suggestions, waitingText }: {
         </Button>
       </form>
       <p className="text-xs text-muted-foreground">
-        AI answers based on your goals and live Yahoo Finance data; numbers are calculated by the app, not the AI.
-        Not personal financial advice. Each question uses your Anthropic API credits.
+        AI answers based on your goals, live Yahoo Finance data and web searches for recent news (sources are listed
+        under the answer). Portfolio numbers are calculated by the app, not the AI. Not personal financial advice.
+        Each question uses your Anthropic API credits; web searches are billed extra.
       </p>
     </div>
   )
