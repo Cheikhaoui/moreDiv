@@ -118,6 +118,30 @@ class LedgerApiIntegrationTest {
     }
 
     @Test
+    void createsHoldingWithInitialBuyInOneRequest() {
+        var created = post(base + "/holdings", Map.of("symbol", "ASML", "exchange", "AEX", "currency", "EUR",
+                "initialBuy", Map.of("tradeDate", "2026-01-12", "quantity", "5", "price", "620", "fee", "2")), 201);
+
+        assertThat(created.get("quantity")).isEqualTo("5");
+        assertThat(created.get("costBasis")).isEqualTo("3102.0000");
+        assertThat(get(base + "/transactions")).singleElement()
+                .satisfies(t -> {
+                    assertThat(t.get("type")).isEqualTo("BUY");
+                    assertThat(t.get("amount")).isEqualTo("-3102.0000");
+                });
+        assertThat(get(base + "/cash")).containsExactly(Map.of("currency", "EUR", "balance", "-3102.0000"));
+    }
+
+    @Test
+    void invalidInitialBuyCreatesNothing() {
+        var problem = post(base + "/holdings", Map.of("symbol", "ASML", "currency", "EUR",
+                "initialBuy", Map.of("tradeDate", "2026-01-12", "quantity", "0")), 400);
+
+        assertThat(errors(problem)).containsKeys("initialBuy.quantity", "initialBuy.price");
+        assertThat(get(base + "/holdings")).isEmpty();
+    }
+
+    @Test
     void unknownPortfolioIsNotFound() {
         client.get().uri("/api/portfolios/999999/holdings").exchange().expectStatus().isNotFound();
     }

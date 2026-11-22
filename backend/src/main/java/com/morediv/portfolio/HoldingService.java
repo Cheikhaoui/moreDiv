@@ -18,11 +18,14 @@ class HoldingService {
     private final PortfolioService portfolios;
     private final HoldingRepository holdings;
     private final TransactionRepository transactions;
+    private final TransactionService transactionService;
 
-    HoldingService(PortfolioService portfolios, HoldingRepository holdings, TransactionRepository transactions) {
+    HoldingService(PortfolioService portfolios, HoldingRepository holdings, TransactionRepository transactions,
+                   TransactionService transactionService) {
         this.portfolios = portfolios;
         this.holdings = holdings;
         this.transactions = transactions;
+        this.transactionService = transactionService;
     }
 
     /** All holdings, including closed ones (quantity 0), each with its position replayed from the ledger. */
@@ -49,7 +52,14 @@ class HoldingService {
         var holding = holdings.saveAndFlush(new Holding(portfolioId, symbol, exchange, upperOrNull(request.isin()),
                 blankToNull(request.name()), request.currency(),
                 request.assetType() == null ? AssetType.STOCK : request.assetType()));
-        return HoldingResponse.from(holding, LedgerCalculator.position(List.of()));
+        var buy = request.initialBuy();
+        if (buy != null) {
+            // Same @Transactional method: if the buy fails, the holding is rolled back too.
+            transactionService.create(portfolioId, new TransactionRequest(TransactionType.BUY, buy.tradeDate(),
+                    holding.getId(), buy.quantity(), buy.price(), buy.fee(), null, null, null, null));
+        }
+        var trades = transactions.findByHoldingId(holding.getId()).stream().map(PortfolioTransaction::toTrade).toList();
+        return HoldingResponse.from(holding, LedgerCalculator.position(trades));
     }
 
     /** Also deletes the holding's transactions (ON DELETE CASCADE). */
