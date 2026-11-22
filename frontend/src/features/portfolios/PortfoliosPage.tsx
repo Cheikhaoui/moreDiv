@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { cn } from '@/lib/utils'
+import { OverallAdvisorPanel } from '@/features/advisor/OverallAdvisorPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -74,6 +75,8 @@ export function PortfoliosPage() {
           </TableBody>
         </Table>
       )}
+
+      <OverallAdvisorPanel />
     </div>
   )
 }

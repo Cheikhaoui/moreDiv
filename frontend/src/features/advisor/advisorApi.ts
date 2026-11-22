@@ -43,43 +43,72 @@ export type AdvisorOverview = {
   messages: ChatMessage[]
 }
 
-const advisorKey = (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'advisor'] as const
+/**
+ * Where a chat lives: the chat of one portfolio, or the overall chat about all portfolios.
+ * Both overviews have `messages`, so the same hooks and the same <Chat> work for both.
+ */
+export type ChatScope = { path: string; key: readonly unknown[] }
+
+export const portfolioChat = (portfolioId: number): ChatScope => ({
+  path: `/api/portfolios/${portfolioId}/advisor`,
+  key: [...portfolioKeys.detail(portfolioId), 'advisor'],
+})
+
+export const overallChat: ChatScope = { path: '/api/advisor', key: ['advisor', 'overall'] }
 
 export function useAdvisor(portfolioId: number) {
+  const scope = portfolioChat(portfolioId)
   return useQuery({
-    queryKey: advisorKey(portfolioId),
-    queryFn: () => apiGet<AdvisorOverview>(`/api/portfolios/${portfolioId}/advisor`),
+    queryKey: scope.key,
+    queryFn: () => apiGet<AdvisorOverview>(scope.path),
+  })
+}
+
+// Mirrors com.morediv.advisor.AdvisorService.OverallOverview.
+export type OverallOverview = {
+  available: boolean
+  portfolios: { portfolioId: number; name: string; baseCurrency: string; goals: Goals | null }[]
+  messages: ChatMessage[]
+}
+
+export function useOverallAdvisor() {
+  return useQuery({
+    queryKey: overallChat.key,
+    queryFn: () => apiGet<OverallOverview>(overallChat.path),
   })
 }
 
 export function useSaveGoals(portfolioId: number) {
   const queryClient = useQueryClient()
+  const scope = portfolioChat(portfolioId)
   return useMutation({
-    mutationFn: (input: GoalsInput) => apiPut<Goals>(`/api/portfolios/${portfolioId}/advisor/goals`, input),
-    // Patch the cached overview with the saved goals instead of refetching the whole chat.
-    onSuccess: (goals) =>
-      queryClient.setQueryData<AdvisorOverview>(advisorKey(portfolioId), (old) => old && { ...old, goals }),
+    mutationFn: (input: GoalsInput) => apiPut<Goals>(`${scope.path}/goals`, input),
+    onSuccess: (goals) => {
+      // Patch the cached overview with the saved goals instead of refetching the whole chat...
+      queryClient.setQueryData<AdvisorOverview>(scope.key, (old) => old && { ...old, goals })
+      // ...and refresh the overall assistant, which lists every portfolio's goals.
+      return queryClient.invalidateQueries({ queryKey: overallChat.key })
+    },
   })
 }
+
+type WithMessages = { messages: ChatMessage[] }
 
 /** A paid AI call that can take up to a minute: a mutation, so it only runs when the user presses Send. */
-export function useAsk(portfolioId: number) {
+export function useAsk(scope: ChatScope) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (content: string) =>
-      apiPost<ChatMessage[]>(`/api/portfolios/${portfolioId}/advisor/messages`, { content }),
+    mutationFn: (content: string) => apiPost<ChatMessage[]>(`${scope.path}/messages`, { content }),
     // The server returns the saved question and answer: append them to the cached chat.
     onSuccess: (saved) =>
-      queryClient.setQueryData<AdvisorOverview>(advisorKey(portfolioId),
-        (old) => old && { ...old, messages: [...old.messages, ...saved] }),
+      queryClient.setQueryData<WithMessages>(scope.key, (old) => old && { ...old, messages: [...old.messages, ...saved] }),
   })
 }
 
-export function useClearChat(portfolioId: number) {
+export function useClearChat(scope: ChatScope) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => apiDelete(`/api/portfolios/${portfolioId}/advisor/messages`),
-    onSuccess: () =>
-      queryClient.setQueryData<AdvisorOverview>(advisorKey(portfolioId), (old) => old && { ...old, messages: [] }),
+    mutationFn: () => apiDelete(`${scope.path}/messages`),
+    onSuccess: () => queryClient.setQueryData<WithMessages>(scope.key, (old) => old && { ...old, messages: [] }),
   })
 }

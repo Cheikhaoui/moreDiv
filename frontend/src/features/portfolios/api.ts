@@ -29,6 +29,10 @@ export const portfolioKeys = {
   value: (id: number) => [...portfolioKeys.detail(id), 'value'] as const,
 }
 
+/** The overall assistant lists every portfolio. Same value as overallChat.key in features/advisor
+ * (repeated here so the two features don't import each other in a cycle). */
+const OVERALL_ADVISOR_KEY = ['advisor', 'overall'] as const
+
 export function usePortfolios() {
   return useQuery({
     queryKey: portfolioKeys.list(),
@@ -71,7 +75,10 @@ export function useCreatePortfolio() {
   return useMutation({
     mutationFn: (input: PortfolioInput) => apiPost<Portfolio>('/api/portfolios', input),
     // Mark cached portfolio data as stale so it refetches: the new one shows up without a reload.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioKeys.all }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: portfolioKeys.all }),
+      queryClient.invalidateQueries({ queryKey: OVERALL_ADVISOR_KEY }),
+    ]),
   })
 }
 
@@ -82,8 +89,11 @@ export function useUpdatePortfolio(id: number) {
     onSuccess: (updated) => {
       // The server already returned the new version: put it straight into the cache...
       queryClient.setQueryData(portfolioKeys.detail(id), updated)
-      // ...and refetch the list, whose sort order may have changed with the name.
-      return queryClient.invalidateQueries({ queryKey: portfolioKeys.list() })
+      // ...and refetch the list (sort order may change with the name) and the overall assistant's list.
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: portfolioKeys.list() }),
+        queryClient.invalidateQueries({ queryKey: OVERALL_ADVISOR_KEY }),
+      ])
     },
   })
 }
@@ -95,8 +105,11 @@ export function useDeletePortfolio() {
     onSuccess: (_, id) => {
       // Drop the deleted item from the cache entirely (refetching it would only give a 404)...
       queryClient.removeQueries({ queryKey: portfolioKeys.detail(id) })
-      // ...and refetch the list so the row disappears.
-      return queryClient.invalidateQueries({ queryKey: portfolioKeys.list() })
+      // ...and refetch the list so the row disappears, and the overall assistant's list.
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: portfolioKeys.list() }),
+        queryClient.invalidateQueries({ queryKey: OVERALL_ADVISOR_KEY }),
+      ])
     },
   })
 }
