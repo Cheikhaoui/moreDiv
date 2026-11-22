@@ -5,6 +5,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { formatMoney, formatQuantity, signOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useDeleteHolding, useHoldingValuations, useHoldings, useTransactions } from './ledgerApi'
+import { EditHoldingDialog } from './EditHoldingDialog'
 import { TradeDialog } from './TradeDialog'
 import { TransactionList } from './TransactionList'
 import { PriceCell, ValueCell } from './ValueCell'
@@ -110,6 +111,7 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                       <div className="flex flex-wrap items-center gap-2">
                         <TradeDialog portfolioId={portfolioId} holding={h} side="BUY" />
                         <TradeDialog portfolioId={portfolioId} holding={h} side="SELL" />
+                        <EditHoldingDialog portfolioId={portfolioId} holding={h} />
                         <span
                           className={cn(
                             'ml-auto text-sm',

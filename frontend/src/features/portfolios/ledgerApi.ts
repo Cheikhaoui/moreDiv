@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiDelete, apiGet, apiPost } from '@/api/client'
+import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 import { portfolioKeys } from './api'
 
 // Decimals arrive as strings (the backend serializes BigDecimal as JSON strings). Keep them as strings:
@@ -117,6 +117,25 @@ export function useCreateHolding(portfolioId: number) {
   return useMutation({
     mutationFn: (input: HoldingInput) => apiPost<Holding>(`/api/portfolios/${portfolioId}/holdings`, input),
     onSuccess: invalidate,
+  })
+}
+
+// Mirrors com.morediv.portfolio.HoldingUpdateRequest.
+export type HoldingUpdateInput = {
+  symbol: string
+  exchange?: string
+  isin?: string
+  name?: string
+  currency: string
+  assetType: AssetType
+}
+
+export function useUpdateHolding(portfolioId: number, holdingId: number) {
+  const invalidate = useInvalidatePortfolio(portfolioId)
+  return useMutation({
+    mutationFn: (input: HoldingUpdateInput) =>
+      apiPut<Holding>(`/api/portfolios/${portfolioId}/holdings/${holdingId}`, input),
+    onSuccess: invalidate, // symbol/currency changes affect prices, values and transactions
   })
 }
 
