@@ -20,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 class PortfolioController {
 
     private final PortfolioService service;
+    private final MarginMetricsService metrics;
 
-    PortfolioController(PortfolioService service) {
+    PortfolioController(PortfolioService service, MarginMetricsService metrics) {
         this.service = service;
+        this.metrics = metrics;
     }
 
     @GetMapping
@@ -33,6 +35,12 @@ class PortfolioController {
     @GetMapping("/{id}")
     PortfolioResponse get(@PathVariable long id) {
         return service.get(id);
+    }
+
+    /** Holdings at live prices minus the margin loan, in the base currency. Separate so the list loads fast. */
+    @GetMapping("/{id}/value")
+    PortfolioValueResponse value(@PathVariable long id) {
+        return PortfolioValueResponse.from(metrics.metrics(id));
     }
 
     @PostMapping

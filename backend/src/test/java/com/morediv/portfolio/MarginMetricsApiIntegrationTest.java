@@ -87,6 +87,23 @@ class MarginMetricsApiIntegrationTest {
     }
 
     @Test
+    void portfolioValueIsHoldingsMinusLoanInBaseCurrency() {
+        holding("KO", "USD", "10", "60");
+        holding("ASML.AS", "EUR", "5", "620");
+        given(marketData.quote("KO")).willReturn(quote("96.99", "USD"));        // 883.7729 EUR
+        given(marketData.quote("ASML.AS")).willReturn(quote("1168", "EUR"));    // 5840 EUR
+        post(base + "/margin", Map.of("asOf", "2026-11-01", "amount", "2000", "currency", "USD", "annualRate", "5"));
+
+        var v = get(base + "/value");
+
+        assertThat(v).containsEntry("baseCurrency", "EUR")
+                .containsEntry("holdingsValue", "6723.7729")
+                .containsEntry("loan", "1822.4000")
+                .containsEntry("netValue", "4901.3729")
+                .containsEntry("holdingsNotValued", 0);
+    }
+
+    @Test
     void withoutLoanTheLoanIsZero() {
         holding("ASML.AS", "EUR", "5", "620");
         given(marketData.quote("ASML.AS")).willReturn(quote("1168", "EUR"));
