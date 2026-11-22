@@ -2,6 +2,7 @@ package com.morediv.portfolio;
 
 import com.morediv.statement.ExtractedTrade;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -61,6 +62,11 @@ final class ImportRowParser {
         if (fee != null && fee.signum() < 0) {
             fee = fee.negate(); // brokers often show fees as negative cash; the sign carries no information here
         }
+        // Spreadsheets often hold computed values such as 61.2345678912345 (amount / quantity). Round them to
+        // what the database stores: numeric(20,8) for quantity and price, numeric(19,4) for the fee.
+        quantity = fitScale(quantity, 8);
+        price = fitScale(price, 8);
+        fee = fitScale(fee, 4);
 
         // Pence: Yahoo writes "GBp", brokers "GBX" or "p". The holding is then in pounds.
         String unit = t.priceCurrency() == null ? null : t.priceCurrency().strip();
@@ -102,6 +108,14 @@ final class ImportRowParser {
             warnings.add(label + " not readable" + quoted(s) + ".");
             return null;
         }
+    }
+
+    /** Rounds to {@code scale} decimals only when needed, so "10" stays "10" and not "10.00000000". */
+    static BigDecimal fitScale(BigDecimal v, int scale) {
+        if (v == null || v.scale() <= scale) {
+            return v;
+        }
+        return v.setScale(scale, RoundingMode.HALF_EVEN);
     }
 
     private static String upper(String s) {

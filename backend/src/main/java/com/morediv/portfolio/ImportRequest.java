@@ -29,9 +29,9 @@ record ImportRequest(@NotEmpty @Size(max = 1000) List<@Valid @NotNull Row> rows)
             @Size(max = 200) String name,
             @Pattern(regexp = "|[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]", message = "must be a 12-character ISIN") String isin,
             @NotNull @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter ISO currency code, e.g. USD") String currency,
-            @NotNull @Positive @Digits(integer = 12, fraction = 8) BigDecimal quantity,
-            @NotNull @PositiveOrZero @Digits(integer = 12, fraction = 8) BigDecimal price,
+            @NotNull @Positive @Digits(integer = 12, fraction = 8, message = "use at most 8 decimals") BigDecimal quantity,
+            @NotNull @PositiveOrZero @Digits(integer = 12, fraction = 8, message = "use at most 8 decimals") BigDecimal price,
             @Pattern(regexp = "[A-Za-z]{3}", message = "must be a 3-letter currency code, e.g. GBX") String priceCurrency,
-            @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal fee) {
+            @PositiveOrZero @Digits(integer = 15, fraction = 4, message = "use at most 4 decimals") BigDecimal fee) {
     }
 }

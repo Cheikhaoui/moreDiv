@@ -37,6 +37,17 @@ class ImportRowParserTest {
     }
 
     @Test
+    void roundsComputedSpreadsheetValuesToTheStoredDecimals() {
+        var p = ImportRowParser.parse(trade("2026-01-10", "BUY", "KO", "3.123456789", "61.23456789123", "USD",
+                "1.234567"), TODAY);
+
+        assertThat(p.quantity()).isEqualTo("3.12345679");
+        assertThat(p.price()).isEqualTo("61.23456789");
+        assertThat(p.fee()).isEqualTo("1.2346");
+        assertThat(p.warnings()).isEmpty();
+    }
+
+    @Test
     void negativeFeeIsMadePositive() {
         var p = ImportRowParser.parse(trade("2026-01-10", "BUY", "KO", "10", "60", "USD", "-1.5"), TODAY);
         assertThat(p.fee()).isEqualByComparingTo("1.5");
