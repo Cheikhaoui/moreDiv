@@ -101,6 +101,24 @@ class YahooFinanceClientTest {
     }
 
     @Test
+    void dividendsUseTheEventDateInTheExchangeTimeZoneAndKeepPence() {
+        // period1 = 2025-01-01, period2 = the fixed clock (2026-11-22T12:00Z)
+        server.expect(requestTo(BASE + "/v8/finance/chart/HSBA.L?period1=1735689600&period2=1795348800&interval=1mo&events=div"))
+                .andRespond(withSuccess(fixture("chart-hsba-l-dividends.json"), MediaType.APPLICATION_JSON));
+
+        var dividends = client.dividends("hsba.l", java.time.LocalDate.of(2025, 1, 1));
+
+        assertThat(dividends).hasSize(4);
+        assertThat(dividends.getFirst().exDate()).isEqualTo("2025-03-06");
+        assertThat(dividends.getFirst().amount()).isEqualByComparingTo("27.319801");
+        assertThat(dividends.getFirst().currency()).isEqualTo("GBp");
+        assertThat(dividends.getLast().exDate()).isEqualTo("2025-11-06");
+        // Cached: a second call makes no request (the server expects exactly one).
+        client.dividends("HSBA.L", java.time.LocalDate.of(2025, 1, 1));
+        server.verify();
+    }
+
+    @Test
     void unknownSymbolIsReportedAsSuch() {
         server.expect(requestTo(BASE + "/v8/finance/chart/NOPE-XYZ123?range=1d&interval=1d"))
                 .andRespond(withResourceNotFound().body(fixture("chart-unknown.json")).contentType(MediaType.APPLICATION_JSON));

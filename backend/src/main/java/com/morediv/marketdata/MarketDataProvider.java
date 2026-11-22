@@ -1,6 +1,7 @@
 package com.morediv.marketdata;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -32,4 +33,12 @@ public interface MarketDataProvider {
      * @throws MarketDataUnavailableException if the provider can't be reached or refuses the request
      */
     BigDecimal exchangeRate(String from, String to);
+
+    /**
+     * Cash dividends with an ex-date from {@code from} until today, oldest first.
+     *
+     * @throws UnknownSymbolException          if the provider doesn't know the symbol
+     * @throws MarketDataUnavailableException if the provider can't be reached or refuses the request
+     */
+    List<DividendEvent> dividends(String symbol, LocalDate from);
 }

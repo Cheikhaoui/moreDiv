@@ -1,0 +1,40 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "GBp",
+          "symbol": "HSBA.L",
+          "exchangeName": "LSE",
+          "fullExchangeName": "LSE",
+          "instrumentType": "EQUITY",
+          "regularMarketTime": 1795197822,
+          "regularMarketPrice": 1234.0,
+          "longName": "HSBC Holdings plc",
+          "exchangeTimezoneName": "Europe/London"
+        },
+        "events": {
+          "dividends": {
+            "1740787200": {
+              "amount": 27.319801,
+              "date": 1741248000
+            },
+            "1746054000": {
+              "amount": 7.3666997,
+              "date": 1746687600
+            },
+            "1754002800": {
+              "amount": 7.3562,
+              "date": 1755154800
+            },
+            "1761955200": {
+              "amount": 7.5079,
+              "date": 1762416000
+            }
+          }
+        }
+      }
+    ],
+    "error": null
+  }
+}
