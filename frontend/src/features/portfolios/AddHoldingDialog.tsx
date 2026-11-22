@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { fieldErrorsOf, generalErrorOf } from '@/api/client'
 import { Field } from '@/components/common/Field'
 import { Button } from '@/components/ui/button'
@@ -12,12 +13,22 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { decimal, text } from '@/lib/form'
 import { todayIso } from '@/lib/format'
+import { quoteQuery, type InstrumentMatch } from '@/features/marketdata/api'
+import { QuoteLine } from '@/features/marketdata/QuoteLine'
+import { StockSearch } from '@/features/marketdata/StockSearch'
 import { useCreateHolding, type AssetType } from './ledgerApi'
 
 const ASSET_TYPES: AssetType[] = ['STOCK', 'ETF', 'REIT', 'FUND']
+
+const ASSET_TYPE_BY_PROVIDER_TYPE: Record<InstrumentMatch['type'], AssetType> = {
+  EQUITY: 'STOCK',
+  ETF: 'ETF',
+  MUTUALFUND: 'FUND',
+}
 
 export function AddHoldingDialog({ portfolioId, defaultCurrency }: { portfolioId: number; defaultCurrency: string }) {
   const [open, setOpen] = useState(false)
@@ -30,7 +41,9 @@ export function AddHoldingDialog({ portfolioId, defaultCurrency }: { portfolioId
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add holding</DialogTitle>
-          <DialogDescription>The stock and your first purchase. Later buys and sells go on the holding itself.</DialogDescription>
+          <DialogDescription>
+            Search for the stock, then enter your first purchase. Later buys and sells go on the holding itself.
+          </DialogDescription>
         </DialogHeader>
         {/* The dialog's content is unmounted when it closes, so the form starts fresh on every open. */}
         <HoldingForm portfolioId={portfolioId} defaultCurrency={defaultCurrency} onDone={() => setOpen(false)} />
@@ -61,12 +74,37 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
     symbol: '', exchange: '', name: '', isin: '', currency: defaultCurrency, assetType: 'STOCK',
     tradeDate: todayIso(), quantity: '', price: '', fee: '',
   })
+  // The symbol picked from search; its price is shown while the symbol field still matches it.
+  const [pickedSymbol, setPickedSymbol] = useState<string | null>(null)
+  const queryClient = useQueryClient()
   const createHolding = useCreateHolding(portfolioId)
   const errors = fieldErrorsOf(createHolding.error)
   const generalError = generalErrorOf(createHolding.error)
 
   function update<K extends keyof FormState>(field: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  // Runs in response to a user action (picking a search result), so it lives in an event handler,
+  // not in a useEffect. It fills the form, then fetches the quote to learn the trading currency.
+  async function applyMatch(match: InstrumentMatch) {
+    setPickedSymbol(match.symbol)
+    setForm((prev) => ({
+      ...prev,
+      symbol: match.symbol.slice(0, 20),
+      exchange: (match.exchangeName ?? match.exchange ?? '').slice(0, 20),
+      name: match.name.slice(0, 200),
+      assetType: ASSET_TYPE_BY_PROVIDER_TYPE[match.type],
+    }))
+    try {
+      // Same cache entry QuoteLine reads, so this doesn't cause a second request.
+      const quote = await queryClient.fetchQuery(quoteQuery(match.symbol))
+      const currency = quote.currency === 'GBp' ? 'GBP' : quote.currency.toUpperCase()
+      // Only apply if the user hasn't picked something else in the meantime.
+      setForm((prev) => (prev.symbol === match.symbol ? { ...prev, currency } : prev))
+    } catch {
+      // No quote: the user can still type the currency.
+    }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -92,9 +130,16 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="stockSearch">Find stock</Label>
+        <StockSearch id="stockSearch" onSelect={applyMatch} />
+        {pickedSymbol && pickedSymbol === form.symbol && (
+          <QuoteLine symbol={pickedSymbol} onUsePrice={(price) => update('price', price)} />
+        )}
+      </div>
       <div className="grid grid-cols-2 gap-4">
         <Field id="symbol" label="Symbol" error={errors.symbol}>
-          <Input id="symbol" value={form.symbol} autoFocus maxLength={20} placeholder="KO"
+          <Input id="symbol" value={form.symbol} maxLength={20} placeholder="KO"
             className="uppercase" aria-invalid={!!errors.symbol}
             onChange={(e) => update('symbol', e.target.value.toUpperCase())} />
         </Field>
