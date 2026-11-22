@@ -1,5 +1,6 @@
 package com.morediv.marketdata;
 
+import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -75,6 +76,22 @@ class YahooFinanceClient implements MarketDataProvider {
     public Quote quote(String symbol) {
         String s = symbol.strip().toUpperCase(Locale.ROOT);
         return quoteCache.get(s, () -> parseQuote(s, get("/v8/finance/chart/{symbol}?range=1d&interval=1d", s, s)));
+    }
+
+    /** Yahoo lists currency pairs as symbols: "USDEUR=X" is the price of 1 USD in EUR. */
+    @Override
+    public BigDecimal exchangeRate(String from, String to) {
+        String f = from.strip().toUpperCase(Locale.ROOT);
+        String t = to.strip().toUpperCase(Locale.ROOT);
+        if (f.equals(t)) {
+            return BigDecimal.ONE;
+        }
+        Quote quote = quote(f + t + "=X");
+        if (!t.equalsIgnoreCase(quote.currency()) || quote.price().signum() <= 0) {
+            throw new MarketDataUnavailableException("Unexpected rate for " + f + "/" + t + ": " + quote.price()
+                    + " " + quote.currency(), null);
+        }
+        return quote.price();
     }
 
     private JsonNode get(String uriTemplate, String symbolForErrors, Object... uriVariables) {

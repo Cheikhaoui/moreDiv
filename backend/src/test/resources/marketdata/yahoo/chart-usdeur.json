@@ -1,0 +1,20 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "EUR",
+          "symbol": "USDEUR=X",
+          "exchangeName": "CCY",
+          "fullExchangeName": "CCY",
+          "instrumentType": "CURRENCY",
+          "regularMarketTime": 1795213786,
+          "regularMarketPrice": 0.9112,
+          "longName": "USD/EUR",
+          "shortName": "USD/EUR"
+        }
+      }
+    ],
+    "error": null
+  }
+}

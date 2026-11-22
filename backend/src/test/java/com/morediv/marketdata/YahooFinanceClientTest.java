@@ -85,6 +85,22 @@ class YahooFinanceClientTest {
     }
 
     @Test
+    void exchangeRateReadsCurrencyPairAsExactDecimal() {
+        // The URI template encodes "=" as %3D; Yahoo accepts both.
+        server.expect(requestTo(BASE + "/v8/finance/chart/USDEUR%3DX?range=1d&interval=1d"))
+                .andRespond(withSuccess(fixture("chart-usdeur.json"), MediaType.APPLICATION_JSON));
+
+        assertThat(client.exchangeRate("usd", "EUR")).isEqualByComparingTo("0.9112");
+        server.verify();
+    }
+
+    @Test
+    void exchangeRateOfSameCurrencyIsOneWithoutAnyCall() {
+        assertThat(client.exchangeRate("EUR", "eur")).isEqualByComparingTo("1");
+        server.verify();
+    }
+
+    @Test
     void unknownSymbolIsReportedAsSuch() {
         server.expect(requestTo(BASE + "/v8/finance/chart/NOPE-XYZ123?range=1d&interval=1d"))
                 .andRespond(withResourceNotFound().body(fixture("chart-unknown.json")).contentType(MediaType.APPLICATION_JSON));

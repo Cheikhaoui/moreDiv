@@ -1,5 +1,6 @@
 package com.morediv.marketdata;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -22,4 +23,13 @@ public interface MarketDataProvider {
      * @throws MarketDataUnavailableException if the provider can't be reached or refuses the request
      */
     Quote quote(String symbol);
+
+    /**
+     * How much one unit of {@code from} is worth in {@code to}, e.g. exchangeRate("USD", "EUR") = 0.9112
+     * means 1 USD = 0.9112 EUR. Returns exactly 1 for the same currency. ISO codes (use GBP, not GBp).
+     *
+     * @throws UnknownSymbolException          if the provider has no rate for this pair
+     * @throws MarketDataUnavailableException if the provider can't be reached or refuses the request
+     */
+    BigDecimal exchangeRate(String from, String to);
 }
