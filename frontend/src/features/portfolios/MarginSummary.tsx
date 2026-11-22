@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { useDeleteMarginEntry, useMargin } from './marginApi'
+import { MarginRisk } from './MarginRisk'
 
 export function MarginSummary({ portfolioId }: { portfolioId: number }) {
   const { data, isPending, isError, error } = useMargin(portfolioId)
@@ -14,7 +15,7 @@ export function MarginSummary({ portfolioId }: { portfolioId: number }) {
 
   const { current, history } = data
   if (!current) {
-    return <p className="text-muted-foreground">No margin loan recorded yet. Use “Update margin loan” to add it.</p>
+    return <p className="text-muted-foreground">No margin loan recorded yet. Use “Change loan” → Borrow more to add it.</p>
   }
 
   return (
@@ -25,6 +26,10 @@ export function MarginSummary({ portfolioId }: { portfolioId: number }) {
           {formatNumber(current.annualRate, 4)} % a year · ≈ {formatMoney(current.estimatedAnnualInterest, current.currency)}{' '}
           interest per year · as of {formatDate(current.asOf)}
         </div>
+      </div>
+
+      <div className="rounded-lg border p-4">
+        <MarginRisk portfolioId={portfolioId} />
       </div>
 
       <button

@@ -66,6 +66,7 @@ export function useHoldings(portfolioId: number) {
 // Mirrors com.morediv.portfolio.HoldingValuationResponse. Money is in the holding's currency.
 export type HoldingValuation = {
   holdingId: number
+  currency: string
   status: 'OK' | 'UNAVAILABLE' | 'UNKNOWN_SYMBOL' | 'CURRENCY_MISMATCH'
   price: string | null
   priceTime: string | null
