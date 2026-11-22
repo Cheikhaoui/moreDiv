@@ -1,0 +1,21 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "EUR",
+          "symbol": "ASML.AS",
+          "exchangeName": "AMS",
+          "fullExchangeName": "Amsterdam",
+          "instrumentType": "EQUITY",
+          "regularMarketTime": 1795192766,
+          "regularMarketPrice": 1168.0,
+          "longName": "ASML Holding N.V.",
+          "shortName": "ASML HOLDING",
+          "exchangeTimezoneName": "Europe/Amsterdam"
+        }
+      }
+    ],
+    "error": null
+  }
+}

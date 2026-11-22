@@ -1,0 +1,146 @@
+package com.morediv.marketdata;
+
+import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Yahoo Finance via its public but <b>unofficial</b> JSON endpoints. Yahoo may change or block these at
+ * any time and they are not covered by an API agreement: acceptable for a personal app only. We identify
+ * ourselves honestly, cache results, and never try to get around rate limits or blocks.
+ */
+@Component
+class YahooFinanceClient implements MarketDataProvider {
+
+    /** Only instruments a dividend portfolio can hold; drops futures, options, indices, currencies. */
+    private static final Set<String> SUPPORTED_TYPES = Set.of("EQUITY", "ETF", "MUTUALFUND");
+    private static final int MAX_RESULTS = 8;
+
+    // Prices arrive as JSON floats; read them as BigDecimal so no double rounding ever touches them.
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .build();
+
+    private final RestClient http;
+    private final TtlCache<String, List<InstrumentMatch>> searchCache;
+    private final TtlCache<String, Quote> quoteCache;
+
+    @Autowired
+    YahooFinanceClient(@Value("${morediv.marketdata.yahoo.base-url:https://query2.finance.yahoo.com}") String baseUrl) {
+        this(RestClient.builder().requestFactory(requestFactory()), baseUrl, Clock.systemUTC());
+    }
+
+    /** For tests: pass a builder bound to MockRestServiceServer and a fixed clock. */
+    YahooFinanceClient(RestClient.Builder builder, String baseUrl, Clock clock) {
+        this.http = builder
+                .baseUrl(baseUrl)
+                .defaultHeader("User-Agent", "morediv-personal-app/0.1")
+                .defaultHeader("Accept", "application/json")
+                .build();
+        this.searchCache = new TtlCache<>(Duration.ofMinutes(10), 500, clock);
+        this.quoteCache = new TtlCache<>(Duration.ofMinutes(1), 500, clock);
+    }
+
+    private static JdkClientHttpRequestFactory requestFactory() {
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+        factory.setReadTimeout(Duration.ofSeconds(5));
+        return factory;
+    }
+
+    @Override
+    public List<InstrumentMatch> search(String query) {
+        String q = query.strip();
+        return searchCache.get(q.toLowerCase(Locale.ROOT), () -> parseSearch(get(
+                "/v1/finance/search?q={q}&quotesCount=15&newsCount=0&listsCount=0", null, q)));
+    }
+
+    @Override
+    public Quote quote(String symbol) {
+        String s = symbol.strip().toUpperCase(Locale.ROOT);
+        return quoteCache.get(s, () -> parseQuote(s, get("/v8/finance/chart/{symbol}?range=1d&interval=1d", s, s)));
+    }
+
+    private JsonNode get(String uriTemplate, String symbolForErrors, Object... uriVariables) {
+        try {
+            String body = http.get().uri(uriTemplate, uriVariables).retrieve().body(String.class);
+            return JSON.readTree(body == null ? "" : body);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode() == HttpStatus.NOT_FOUND && symbolForErrors != null) {
+                throw new UnknownSymbolException(symbolForErrors);
+            }
+            throw new MarketDataUnavailableException("Yahoo Finance answered " + e.getStatusCode().value(), e);
+        } catch (RestClientException | JacksonException e) {
+            throw new MarketDataUnavailableException("Yahoo Finance could not be reached or read", e);
+        }
+    }
+
+    static List<InstrumentMatch> parseSearch(JsonNode root) {
+        var matches = new ArrayList<InstrumentMatch>();
+        for (JsonNode q : root.path("quotes")) {
+            String type = text(q, "quoteType");
+            String symbol = text(q, "symbol");
+            if (symbol == null || type == null || !SUPPORTED_TYPES.contains(type)) {
+                continue;
+            }
+            String name = firstNonNull(text(q, "longname"), text(q, "shortname"), symbol);
+            matches.add(new InstrumentMatch(symbol, name, text(q, "exchange"), text(q, "exchDisp"), type));
+            if (matches.size() == MAX_RESULTS) {
+                break;
+            }
+        }
+        return List.copyOf(matches);
+    }
+
+    static Quote parseQuote(String symbol, JsonNode root) {
+        JsonNode result = root.path("chart").path("result");
+        if (!result.isArray() || result.isEmpty()) {
+            throw new UnknownSymbolException(symbol);
+        }
+        JsonNode meta = result.get(0).path("meta");
+        JsonNode price = meta.get("regularMarketPrice");
+        if (price == null || !price.isNumber()) {
+            throw new UnknownSymbolException(symbol);
+        }
+        JsonNode time = meta.get("regularMarketTime");
+        return new Quote(
+                firstNonNull(text(meta, "symbol"), symbol),
+                firstNonNull(text(meta, "longName"), text(meta, "shortName"), symbol),
+                price.decimalValue(),
+                text(meta, "currency"),
+                text(meta, "exchangeName"),
+                text(meta, "fullExchangeName"),
+                time != null && time.canConvertToLong() ? Instant.ofEpochSecond(time.longValue()) : null);
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asString();
+    }
+
+    @SafeVarargs
+    private static <T> T firstNonNull(T... values) {
+        for (T v : values) {
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
+    }
+}

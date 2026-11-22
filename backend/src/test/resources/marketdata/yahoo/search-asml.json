@@ -1,0 +1,63 @@
+{
+  "quotes": [
+    {
+      "symbol": "ASML",
+      "shortname": "ASML Holding N.V. - New York Re",
+      "longname": "ASML Holding N.V.",
+      "exchange": "NMS",
+      "exchDisp": "NASDAQ",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "ASML.AS",
+      "shortname": "ASML HOLDING",
+      "longname": "ASML Holding N.V.",
+      "exchange": "AMS",
+      "exchDisp": "Amsterdam",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "ASMG",
+      "shortname": "Leverage Shares 2X Long ASML Da",
+      "longname": "Leverage Shares 2X Long ASML Daily ETF",
+      "exchange": "NGM",
+      "exchDisp": "NASDAQ",
+      "quoteType": "ETF",
+      "typeDisp": "ETF",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "ASML.TO",
+      "shortname": "ASML CDR (CAD HEDGED)",
+      "longname": "ASML Holding N.V.",
+      "exchange": "TOR",
+      "exchDisp": "Toronto",
+      "quoteType": "ETF",
+      "typeDisp": "ETF",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "ASME.DE",
+      "shortname": "ASML Holding N.V.             A",
+      "longname": "ASML Holding N.V.",
+      "exchange": "GER",
+      "exchDisp": "XETRA",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "ASMU",
+      "shortname": "Direxion Daily ASML Bull 2X ETF",
+      "exchange": "NGM",
+      "exchDisp": "NASDAQ",
+      "quoteType": "ETF",
+      "typeDisp": "ETF",
+      "isYahooFinance": true
+    }
+  ]
+}

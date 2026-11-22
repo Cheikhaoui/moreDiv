@@ -1,0 +1,63 @@
+{
+  "quotes": [
+    {
+      "symbol": "KO",
+      "shortname": "Coca-Cola Company (The)",
+      "longname": "The Coca-Cola Company",
+      "exchange": "NYQ",
+      "exchDisp": "NYSE",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "SKO00=F",
+      "shortname": "Coca-Cola Co, The Stock Futures",
+      "exchange": "CME",
+      "exchDisp": "Chicago Mercantile Exchange",
+      "quoteType": "FUTURE",
+      "typeDisp": "Futures",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "COKE",
+      "shortname": "Coca-Cola Consolidated, Inc.",
+      "longname": "Coca-Cola Consolidated, Inc.",
+      "exchange": "NMS",
+      "exchDisp": "NASDAQ",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "CCEP",
+      "shortname": "Coca-Cola Europacific Partners ",
+      "longname": "Coca-Cola Europacific Partners PLC",
+      "exchange": "NMS",
+      "exchDisp": "NASDAQ",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "KOF",
+      "shortname": "Coca Cola Femsa S.A.B. de C.V.",
+      "longname": "Coca-Cola FEMSA, S.A.B. de C.V.",
+      "exchange": "NYQ",
+      "exchDisp": "NYSE",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    },
+    {
+      "symbol": "CCH.L",
+      "shortname": "COCA-COLA HBC AG ORD CHF6.70 (C",
+      "longname": "Coca-Cola HBC AG",
+      "exchange": "LSE",
+      "exchDisp": "London",
+      "quoteType": "EQUITY",
+      "typeDisp": "Equity",
+      "isYahooFinance": true
+    }
+  ]
+}
