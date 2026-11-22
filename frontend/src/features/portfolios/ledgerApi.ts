@@ -5,7 +5,7 @@ import { portfolioKeys } from './api'
 // Decimals arrive as strings (the backend serializes BigDecimal as JSON strings). Keep them as strings:
 // format them for display, send them back as-is, and never do money math in the browser.
 
-// Mirrors com.rijk.portfolio.HoldingResponse.
+// Mirrors com.morediv.portfolio.HoldingResponse.
 export type Holding = {
   id: number
   symbol: string
@@ -32,7 +32,7 @@ export const TRANSACTION_LABELS: Record<TransactionType, string> = {
   MARGIN_INTEREST: 'Margin interest',
 }
 
-// Mirrors com.rijk.portfolio.TransactionResponse.
+// Mirrors com.morediv.portfolio.TransactionResponse.
 export type Transaction = {
   id: number
   type: TransactionType
@@ -79,7 +79,7 @@ export function useCash(portfolioId: number) {
   })
 }
 
-// Mirrors com.rijk.portfolio.HoldingRequest.
+// Mirrors com.morediv.portfolio.HoldingRequest.
 export type HoldingInput = {
   symbol: string
   exchange: string
@@ -111,7 +111,7 @@ export function useDeleteHolding(portfolioId: number) {
   })
 }
 
-// Mirrors com.rijk.portfolio.TransactionRequest. Decimals are sent as strings; fields that don't
+// Mirrors com.morediv.portfolio.TransactionRequest. Decimals are sent as strings; fields that don't
 // apply to the type are left undefined, and JSON.stringify drops them from the body.
 export type TransactionInput = {
   type: TransactionType

@@ -2,7 +2,7 @@
 // VITE_API_BASE_URL is empty in dev (Vite proxies /api) and set to the server URL for Capacitor builds.
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
-// Shape of the backend's RFC 9457 ProblemDetail error body (see com.rijk.shared.ApiExceptionHandler).
+// Shape of the backend's RFC 9457 ProblemDetail error body (see com.morediv.shared.ApiExceptionHandler).
 export type ProblemDetail = {
   status: number
   title?: string

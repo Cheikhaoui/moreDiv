@@ -1,5 +1,6 @@
-import { NavLink, Outlet } from 'react-router'
+import { Link, NavLink, Outlet } from 'react-router'
 import { cn } from '@/lib/utils'
+import { Logo } from './Logo'
 
 const links = [
   { to: '/portfolios', label: 'Portfolios' },
@@ -12,7 +13,9 @@ export function AppLayout() {
     <div className="min-h-svh">
       <header className="border-b">
         <nav className="mx-auto flex max-w-4xl items-center gap-6 px-4 py-3">
-          <span className="text-lg font-semibold tracking-tight">Rijk</span>
+          <Link to="/" aria-label="moreDiv home">
+            <Logo />
+          </Link>
           {links.map((link) => (
             // NavLink = Angular's routerLink + routerLinkActive: className can be a function of isActive.
             <NavLink

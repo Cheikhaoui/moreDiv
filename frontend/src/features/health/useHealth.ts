@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiGet } from '@/api/client'
 
-// Mirrors com.rijk.health.HealthController.HealthResponse on the backend.
+// Mirrors com.morediv.health.HealthController.HealthResponse on the backend.
 export type HealthResponse = {
   status: 'UP' | 'DOWN'
   database: 'UP' | 'DOWN'

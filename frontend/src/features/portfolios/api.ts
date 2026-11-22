@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 
-// Mirrors com.rijk.portfolio.PortfolioResponse.
+// Mirrors com.morediv.portfolio.PortfolioResponse.
 export type Portfolio = {
   id: number
   name: string
@@ -12,7 +12,7 @@ export type Portfolio = {
   updatedAt: string
 }
 
-// Mirrors com.rijk.portfolio.PortfolioRequest.
+// Mirrors com.morediv.portfolio.PortfolioRequest.
 export type PortfolioInput = {
   name: string
   broker: string
