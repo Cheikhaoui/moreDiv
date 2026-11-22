@@ -6,6 +6,7 @@ import static java.util.stream.Collectors.toList;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,6 +60,27 @@ class HoldingService {
                     holding.getId(), buy.quantity(), buy.price(), buy.fee(), null, null, null, null, buy.priceCurrency()));
         }
         var trades = transactions.findByHoldingId(holding.getId()).stream().map(PortfolioTransaction::toTrade).toList();
+        return HoldingResponse.from(holding, LedgerCalculator.position(trades));
+    }
+
+    HoldingResponse update(long portfolioId, long holdingId, HoldingUpdateRequest request) {
+        portfolios.requireOwned(portfolioId);
+        var holding = require(portfolioId, holdingId);
+        String symbol = request.symbol().strip().toUpperCase(Locale.ROOT);
+        String exchange = upperOrNull(request.exchange());
+        boolean renamed = !symbol.equals(holding.getSymbol()) || !Objects.equals(exchange, holding.getExchange());
+        if (renamed && holdings.existsSymbol(portfolioId, symbol, exchange)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This portfolio already has " + symbol + (exchange == null ? "" : " on " + exchange));
+        }
+        if (!request.currency().equals(holding.getCurrency())) {
+            transactions.relabelCurrency(holdingId, request.currency());
+            holding = require(portfolioId, holdingId); // the bulk update cleared the persistence context
+        }
+        holding.update(symbol, exchange, upperOrNull(request.isin()), blankToNull(request.name()), request.currency(),
+                request.assetType() == null ? holding.getAssetType() : request.assetType());
+        holdings.saveAndFlush(holding);
+        var trades = transactions.findByHoldingId(holdingId).stream().map(PortfolioTransaction::toTrade).toList();
         return HoldingResponse.from(holding, LedgerCalculator.position(trades));
     }
 

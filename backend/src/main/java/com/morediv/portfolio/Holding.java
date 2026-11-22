@@ -69,6 +69,15 @@ class Holding {
         this.assetType = assetType;
     }
 
+    void update(String symbol, String exchange, String isin, String name, String currency, AssetType assetType) {
+        this.symbol = symbol;
+        this.exchange = exchange;
+        this.isin = isin;
+        this.name = name;
+        this.currency = currency;
+        this.assetType = assetType;
+    }
+
     Long getId() { return id; }
     long getPortfolioId() { return portfolioId; }
     String getSymbol() { return symbol; }
