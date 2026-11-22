@@ -32,6 +32,12 @@ class MarginController {
         return service.record(portfolioId, request);
     }
 
+    /** Borrow more or repay: the new balance is computed from the latest entry. */
+    @PostMapping("/changes")
+    MarginLoanResponse change(@PathVariable long portfolioId, @Valid @RequestBody MarginChangeRequest request) {
+        return service.change(portfolioId, request);
+    }
+
     @DeleteMapping("/{entryId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@PathVariable long portfolioId, @PathVariable long entryId) {

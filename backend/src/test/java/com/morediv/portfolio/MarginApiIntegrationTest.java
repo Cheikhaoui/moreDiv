@@ -80,6 +80,52 @@ class MarginApiIntegrationTest {
         assertThat(errors).containsOnlyKeys("amount", "annualRate");
     }
 
+    @Test
+    void borrowAndRepayChangeTheLatestBalance() {
+        String base = "/api/portfolios/" + portfolio(true) + "/margin";
+
+        var first = post(base + "/changes", change("2026-10-01", "BORROW", "10000", "5.83"), 200);
+        assertThat(first).containsEntry("amount", "10000.0000").containsEntry("currency", "EUR")
+                .containsEntry("annualRate", "5.8300");
+
+        // Rate omitted: the latest rate is kept. Two changes on one day add up in one entry.
+        post(base + "/changes", change("2026-11-01", "BORROW", "2500", null), 200);
+        var sameDay = post(base + "/changes", change("2026-11-01", "REPAY", "4000", null), 200);
+        assertThat(sameDay).containsEntry("amount", "8500.0000").containsEntry("annualRate", "5.8300");
+
+        var overview = get(base);
+        assertThat((List<?>) overview.get("history")).hasSize(2);
+    }
+
+    @Test
+    void rejectsRepayingTooMuchBackdatingAndFirstBorrowWithoutRate() {
+        String base = "/api/portfolios/" + portfolio(true) + "/margin";
+
+        var noRate = post(base + "/changes", change("2026-10-01", "BORROW", "1000", null), 422);
+        assertThat(noRate.get("errors")).isEqualTo(Map.of("annualRate", "Enter the interest rate for your first loan."));
+
+        post(base + "/changes", change("2026-10-01", "BORROW", "1000", "5"), 200);
+
+        var tooMuch = post(base + "/changes", change("2026-10-02", "REPAY", "1000.01", null), 422);
+        assertThat(tooMuch.get("errors")).isEqualTo(Map.of("amount", "You can repay at most 1000 (the current loan)."));
+
+        var backdated = post(base + "/changes", change("2026-09-30", "BORROW", "10", null), 422);
+        assertThat(errors(backdated)).containsOnlyKeys("asOf");
+    }
+
+    private static Map<String, Object> change(String asOf, String type, String amount, String rate) {
+        var body = new java.util.HashMap<String, Object>(Map.of("asOf", asOf, "type", type, "amount", amount));
+        if (rate != null) {
+            body.put("annualRate", rate);
+        }
+        return body;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> errors(Map<String, Object> problem) {
+        return (Map<String, String>) problem.get("errors");
+    }
+
     private long portfolio(boolean margin) {
         var body = post("/api/portfolios", Map.of("name", margin ? "Margin" : "Cash only", "baseCurrency", "EUR",
                 "marginEnabled", margin), 201);
