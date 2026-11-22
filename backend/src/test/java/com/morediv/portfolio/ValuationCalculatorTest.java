@@ -40,4 +40,11 @@ class ValuationCalculatorTest {
         assertThat(v.unrealizedGain()).isEqualTo(new BigDecimal("20.0000"));
         assertThat(v.unrealizedGainPercent()).isNull();
     }
+
+    @Test
+    void weightIsAShareOfTheTotal() {
+        assertThat(ValuationCalculator.weightPercent(new BigDecimal("883.7729"), new BigDecimal("6723.7729")))
+                .isEqualTo(new BigDecimal("13.14"));
+        assertThat(ValuationCalculator.weightPercent(BigDecimal.ONE, BigDecimal.ZERO)).isNull();
+    }
 }

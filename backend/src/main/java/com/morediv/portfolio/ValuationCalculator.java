@@ -27,4 +27,12 @@ final class ValuationCalculator {
                 : gain.multiply(HUNDRED).divide(costBasis, 2, RoundingMode.HALF_EVEN);
         return new Valuation(marketValue, gain, percent);
     }
+
+    /** {@code part} as a percentage of {@code total}, 2 decimals; null when the total is 0 or less. */
+    static BigDecimal weightPercent(BigDecimal part, BigDecimal total) {
+        if (total == null || total.signum() <= 0) {
+            return null;
+        }
+        return part.multiply(HUNDRED).divide(total, 2, RoundingMode.HALF_EVEN);
+    }
 }
