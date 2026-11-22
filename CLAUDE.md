@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Personal web app for tracking a stock portfolio and dividends. It includes an AI assistant that
+**moreDiv** (formerly Rijk): personal web app for tracking a stock portfolio and dividends. It includes an AI assistant that
 suggests monthly dividend-stock buys and reviews margin-loan use every 3 months.
 The owner is a Java developer who is new to React, so we build the app step by step.
 
@@ -21,7 +21,7 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - Check current stable versions before adding or upgrading anything; don't rely on memory for version numbers.
 - **The LLM never does financial math.** Margin calculations, dividend projections and risk limits are
   plain, unit-tested Java. The LLM only calls them as tools and explains the results.
-- Backend packages by feature under `com.rijk`: `portfolio`, `dividend`, `marketdata`, `advisor`, `auth`
+- Backend packages by feature under `com.morediv`: `portfolio`, `dividend`, `marketdata`, `advisor`, `auth`
   (plus `health`). Each feature owns its controller, service, repository and entities.
   Keep classes package-private unless another feature needs them.
 - Keep it simple: no microservices, Kafka, Redis or Kubernetes.
@@ -42,13 +42,13 @@ The owner is a Java developer who is new to React, so we build the app step by s
 
 ```bash
 # Database
-docker compose up -d            # start Postgres (rijk/rijk, db "rijk")
+docker compose up -d            # start Postgres (rijk/rijk, db "rijk"; old name kept on purpose)
 docker compose down             # stop (add -v to wipe data)
 
 # Backend (run from backend/; needs JDK 25: export JAVA_HOME=$(/usr/libexec/java_home -v 25))
 ./mvnw spring-boot:run          # run against docker-compose Postgres
 ./mvnw test                     # unit + integration tests (Testcontainers, needs Docker)
-./mvnw spring-boot:test-run     # run app with a throwaway Testcontainers Postgres (TestRijkApplication)
+./mvnw spring-boot:test-run     # run app with a throwaway Testcontainers Postgres (TestMoreDivApplication)
 
 # Frontend (run from frontend/)
 npm install
@@ -60,9 +60,9 @@ npx shadcn@latest add <name>    # add a shadcn/ui component into src/components/
 
 ## Layout
 
-- `backend/src/main/java/com/rijk/<feature>/`: feature packages
+- `backend/src/main/java/com/morediv/<feature>/`: feature packages
 - `backend/src/main/resources/db/migration/`: Flyway migrations
-- `backend/src/test/java/com/rijk/TestcontainersConfiguration.java`: shared Postgres container for tests
+- `backend/src/test/java/com/morediv/TestcontainersConfiguration.java`: shared Postgres container for tests
 - `frontend/src/api/client.ts`: the only place that calls `fetch`; uses `VITE_API_BASE_URL` (empty in dev)
 - `frontend/src/features/<feature>/`: pages + TanStack Query hooks per feature
 - `frontend/src/components/ui/`: shadcn/ui generated components (don't hand-edit heavily; excluded from lint)

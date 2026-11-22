@@ -1,4 +1,4 @@
-# Rijk
+# moreDiv
 
 A personal web app to track a stock portfolio and dividends. It will include an AI assistant
 that suggests monthly dividend-stock buys and reviews margin-loan use every quarter.
@@ -43,6 +43,11 @@ Useful URLs:
 cd backend && ./mvnw test          # JUnit 5 + Testcontainers (Docker must be running)
 cd frontend && npm run build && npm run lint
 ```
+
+## Naming
+
+The project started as *Rijk*. The local database (`rijk` db/user, `rijk-postgres` container,
+`rijk-pgdata` volume) and the dev user's email keep that name, so existing local data survives the rename.
 
 ## Layout
 
