@@ -15,12 +15,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { decimal, text } from '@/lib/form'
+import { decimal, readAs, text } from '@/lib/form'
 import { todayIso } from '@/lib/format'
 import { quoteQuery, type InstrumentMatch } from '@/features/marketdata/api'
 import { QuoteLine } from '@/features/marketdata/QuoteLine'
 import { StockSearch } from '@/features/marketdata/StockSearch'
 import { useCreateHolding, type AssetType } from './ledgerApi'
+import { PriceInput } from './PriceInput'
+import { priceCurrencyFor, priceHint, type PriceUnit } from './priceUnit'
 
 const ASSET_TYPES: AssetType[] = ['STOCK', 'ETF', 'REIT', 'FUND']
 
@@ -76,6 +78,8 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
   })
   // The symbol picked from search; its price is shown while the symbol field still matches it.
   const [pickedSymbol, setPickedSymbol] = useState<string | null>(null)
+  // For GBP holdings: is the typed price in pence (as London quotes and most brokers show) or pounds?
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>('GBX')
   const queryClient = useQueryClient()
   const createHolding = useCreateHolding(portfolioId)
   const errors = fieldErrorsOf(createHolding.error)
@@ -99,7 +103,9 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
     try {
       // Same cache entry QuoteLine reads, so this doesn't cause a second request.
       const quote = await queryClient.fetchQuery(quoteQuery(match.symbol))
+      // Yahoo's "GBp" = pence: the holding is kept in pounds, the price is entered in pence.
       const currency = quote.currency === 'GBp' ? 'GBP' : quote.currency.toUpperCase()
+      if (quote.currency === 'GBp') setPriceUnit('GBX')
       // Only apply if the user hasn't picked something else in the meantime.
       setForm((prev) => (prev.symbol === match.symbol ? { ...prev, currency } : prev))
     } catch {
@@ -121,6 +127,7 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
           tradeDate: form.tradeDate,
           quantity: decimal(form.quantity),
           price: decimal(form.price),
+          priceCurrency: priceCurrencyFor(form.currency, priceUnit),
           fee: decimal(form.fee),
         },
       },
@@ -134,7 +141,13 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
         <Label htmlFor="stockSearch">Find stock</Label>
         <StockSearch id="stockSearch" onSelect={applyMatch} />
         {pickedSymbol && pickedSymbol === form.symbol && (
-          <QuoteLine symbol={pickedSymbol} onUsePrice={(price) => update('price', price)} />
+          <QuoteLine
+            symbol={pickedSymbol}
+            onUsePrice={(price, unit) => {
+              update('price', price)
+              if (unit) setPriceUnit(unit)
+            }}
+          />
         )}
       </div>
       <div className="grid grid-cols-2 gap-4">
@@ -182,11 +195,12 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
             <Input id="quantity" inputMode="decimal" value={form.quantity} placeholder="10"
               aria-invalid={!!errors['initialBuy.quantity']} onChange={(e) => update('quantity', e.target.value)} />
           </Field>
-          <Field id="price" label={`Price per share (${form.currency || '—'})`} error={errors['initialBuy.price']}>
-            <Input id="price" inputMode="decimal" value={form.price} placeholder="60.50"
-              aria-invalid={!!errors['initialBuy.price']} onChange={(e) => update('price', e.target.value)} />
+          <Field id="price" label="Price per share" error={errors['initialBuy.price'] ?? errors['initialBuy.priceCurrency']}
+            hint={priceHint(readAs(form.price), form.currency, priceUnit)}>
+            <PriceInput id="price" value={form.price} onChange={(v) => update('price', v)} currency={form.currency}
+              unit={priceUnit} onUnitChange={setPriceUnit} invalid={!!errors['initialBuy.price']} />
           </Field>
-          <Field id="fee" label="Fee (optional)" error={errors['initialBuy.fee']}>
+          <Field id="fee" label={`Fee (optional, ${form.currency || '—'})`} error={errors['initialBuy.fee']}>
             <Input id="fee" inputMode="decimal" value={form.fee} placeholder="0"
               aria-invalid={!!errors['initialBuy.fee']} onChange={(e) => update('fee', e.target.value)} />
           </Field>

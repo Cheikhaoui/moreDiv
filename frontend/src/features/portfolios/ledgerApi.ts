@@ -102,7 +102,7 @@ export type HoldingInput = {
   currency: string
   assetType: AssetType
   /** The first purchase, created together with the holding (one request, one DB transaction). */
-  initialBuy?: { tradeDate: string; quantity?: string; price?: string; fee?: string }
+  initialBuy?: { tradeDate: string; quantity?: string; price?: string; priceCurrency?: string; fee?: string }
 }
 
 // Any ledger write changes holdings and transactions, so refresh everything under the portfolio.
@@ -139,6 +139,8 @@ export type TransactionInput = {
   amount?: string
   currency?: string
   note?: string
+  /** "GBX" when `price` is in pence for a GBP holding. */
+  priceCurrency?: string
 }
 
 export const isTrade = (type: TransactionType) => type === 'BUY' || type === 'SELL'

@@ -12,9 +12,11 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { decimal, text } from '@/lib/form'
+import { decimal, readAs, text } from '@/lib/form'
 import { formatQuantity, signOf, todayIso } from '@/lib/format'
 import { useCreateTransaction, type Holding } from './ledgerApi'
+import { PriceInput } from './PriceInput'
+import { priceCurrencyFor, priceHint, type PriceUnit } from './priceUnit'
 
 type Side = 'BUY' | 'SELL'
 
@@ -50,6 +52,7 @@ function TradeForm({ portfolioId, holding, side, onDone }: {
   onDone: () => void
 }) {
   const [form, setForm] = useState({ tradeDate: todayIso(), quantity: '', price: '', fee: '', note: '' })
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>('GBX') // only used for GBP holdings
   const createTransaction = useCreateTransaction(portfolioId)
   const errors = fieldErrorsOf(createTransaction.error)
   const generalError = generalErrorOf(createTransaction.error)
@@ -68,6 +71,7 @@ function TradeForm({ portfolioId, holding, side, onDone }: {
         tradeDate: form.tradeDate,
         quantity: decimal(form.quantity),
         price: decimal(form.price),
+        priceCurrency: priceCurrencyFor(holding.currency, priceUnit),
         fee: decimal(form.fee),
         note: text(form.note),
       },
@@ -86,11 +90,12 @@ function TradeForm({ portfolioId, holding, side, onDone }: {
           <Input id="quantity" inputMode="decimal" value={form.quantity} autoFocus placeholder="10"
             aria-invalid={!!errors.quantity} onChange={(e) => update('quantity', e.target.value)} />
         </Field>
-        <Field id="price" label={`Price per share (${holding.currency})`} error={errors.price}>
-          <Input id="price" inputMode="decimal" value={form.price} placeholder="60.50"
-            aria-invalid={!!errors.price} onChange={(e) => update('price', e.target.value)} />
+        <Field id="price" label="Price per share" error={errors.price ?? errors.priceCurrency}
+          hint={priceHint(readAs(form.price), holding.currency, priceUnit)}>
+          <PriceInput id="price" value={form.price} onChange={(v) => update('price', v)} currency={holding.currency}
+            unit={priceUnit} onUnitChange={setPriceUnit} invalid={!!errors.price} />
         </Field>
-        <Field id="fee" label="Fee (optional)" error={errors.fee}>
+        <Field id="fee" label={`Fee (optional, ${holding.currency})`} error={errors.fee}>
           <Input id="fee" inputMode="decimal" value={form.fee} placeholder="0"
             aria-invalid={!!errors.fee} onChange={(e) => update('fee', e.target.value)} />
         </Field>

@@ -3,7 +3,11 @@ import { formatMoney, formatNumber } from '@/lib/format'
 import { useQuote } from './api'
 
 /** "Current price $96.99 · NYSE · 21 Nov, 22:00  [Use as purchase price]" for one symbol. */
-export function QuoteLine({ symbol, onUsePrice }: { symbol: string; onUsePrice: (price: string) => void }) {
+export function QuoteLine({ symbol, onUsePrice }: {
+  symbol: string
+  /** unit is 'GBX' when the price is in pence (London), otherwise undefined (the quote's currency). */
+  onUsePrice: (price: string, unit?: 'GBX') => void
+}) {
   const { data: quote, isPending, isError } = useQuote(symbol)
 
   if (isPending) return <p className="text-sm text-muted-foreground">Fetching current price…</p>
@@ -22,11 +26,9 @@ export function QuoteLine({ symbol, onUsePrice }: { symbol: string; onUsePrice: 
         Current price <span className="font-semibold tabular-nums">{price}</span>
         <span className="text-muted-foreground"> {[quote.exchangeName, when].filter(Boolean).join(' · ')}</span>
       </span>
-      {!pence && (
-        <Button type="button" size="sm" variant="outline" onClick={() => onUsePrice(quote.price)}>
-          Use as purchase price
-        </Button>
-      )}
+      <Button type="button" size="sm" variant="outline" onClick={() => onUsePrice(quote.price, pence ? 'GBX' : undefined)}>
+        Use as purchase price
+      </Button>
     </div>
   )
 }
