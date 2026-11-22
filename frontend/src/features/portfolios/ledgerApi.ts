@@ -53,12 +53,35 @@ export type Transaction = {
 export const ledgerKeys = {
   holdings: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'holdings'] as const,
   transactions: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'transactions'] as const,
+  valuations: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'valuations'] as const,
 }
 
 export function useHoldings(portfolioId: number) {
   return useQuery({
     queryKey: ledgerKeys.holdings(portfolioId),
     queryFn: () => apiGet<Holding[]>(`/api/portfolios/${portfolioId}/holdings`),
+  })
+}
+
+// Mirrors com.morediv.portfolio.HoldingValuationResponse. Money is in the holding's currency.
+export type HoldingValuation = {
+  holdingId: number
+  status: 'OK' | 'UNAVAILABLE' | 'UNKNOWN_SYMBOL' | 'CURRENCY_MISMATCH'
+  price: string | null
+  priceTime: string | null
+  marketValue: string | null
+  unrealizedGain: string | null
+  unrealizedGainPercent: string | null
+  message: string | null
+}
+
+/** Current prices: loaded separately so the holdings table appears immediately and values fill in after. */
+export function useHoldingValuations(portfolioId: number) {
+  return useQuery({
+    queryKey: ledgerKeys.valuations(portfolioId),
+    queryFn: () => apiGet<HoldingValuation[]>(`/api/portfolios/${portfolioId}/holdings/valuations`),
+    staleTime: 60_000, // prices are cached for a minute on the server anyway
+    retry: false,
   })
 }
 

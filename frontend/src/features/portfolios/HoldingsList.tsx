@@ -1,18 +1,22 @@
 import { Fragment, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatMoney, formatQuantity, signOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { useDeleteHolding, useHoldings, useTransactions } from './ledgerApi'
+import { useDeleteHolding, useHoldingValuations, useHoldings, useTransactions } from './ledgerApi'
 import { TradeDialog } from './TradeDialog'
 import { TransactionList } from './TransactionList'
+import { PriceCell, ValueCell } from './ValueCell'
 
-const COLUMNS = 6
+const COLUMNS = 6 // symbol, shares, cost, price, value, delete
 
 export function HoldingsList({ portfolioId }: { portfolioId: number }) {
   const { data: holdings, isPending, isError, error } = useHoldings(portfolioId)
   const { data: transactions = [] } = useTransactions(portfolioId)
+  const valuations = useHoldingValuations(portfolioId)
+  // Look-up by holding id, rebuilt each render from the query data (no extra state to sync).
+  const valuationById = new Map((valuations.data ?? []).map((v) => [v.holdingId, v]))
   const deleteHolding = useDeleteHolding(portfolioId)
 
   // Which holdings are expanded. State must be replaced, not mutated: copy the Set, change the copy,
@@ -37,9 +41,9 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
         <TableRow>
           <TableHead>Symbol</TableHead>
           <TableHead className="text-right">Shares</TableHead>
-          <TableHead className="text-right">Avg cost</TableHead>
-          <TableHead className="text-right">Cost basis</TableHead>
-          <TableHead className="text-right">Realized</TableHead>
+          <TableHead className="text-right">Cost</TableHead>
+          <TableHead className="text-right">Price</TableHead>
+          <TableHead className="text-right">Value</TableHead>
           <TableHead />
         </TableRow>
       </TableHeader>
@@ -71,10 +75,25 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                   </button>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatQuantity(h.quantity)}</TableCell>
-                <TableCell className="text-right tabular-nums">{closed ? '—' : formatMoney(h.averageCost, h.currency, 4)}</TableCell>
-                <TableCell className="text-right tabular-nums">{closed ? '—' : formatMoney(h.costBasis, h.currency)}</TableCell>
-                <TableCell className={cn('text-right tabular-nums', signOf(h.realizedGain) < 0 && 'text-destructive')}>
-                  {formatMoney(h.realizedGain, h.currency)}
+                <TableCell className="text-right">
+                  {closed ? '—' : (
+                    <div>
+                      <div className="tabular-nums">{formatMoney(h.costBasis, h.currency)}</div>
+                      <div className="text-xs text-muted-foreground tabular-nums">
+                        avg {formatMoney(h.averageCost, h.currency, 4)}
+                      </div>
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {closed ? '—' : (
+                    <PriceCell valuation={valuationById.get(h.id)} currency={h.currency} loading={valuations.isPending} />
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {closed ? '—' : (
+                    <ValueCell valuation={valuationById.get(h.id)} currency={h.currency} loading={valuations.isPending} />
+                  )}
                 </TableCell>
                 <TableCell className="text-right">
                   <ConfirmDeleteButton
@@ -88,10 +107,21 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={COLUMNS} className="bg-muted/40 whitespace-normal">
                     <div className="flex flex-col gap-3 py-2 pl-5">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <TradeDialog portfolioId={portfolioId} holding={h} side="BUY" />
                         <TradeDialog portfolioId={portfolioId} holding={h} side="SELL" />
+                        <span
+                          className={cn(
+                            'ml-auto text-sm',
+                            signOf(h.realizedGain) < 0 ? 'text-destructive' : 'text-muted-foreground',
+                          )}
+                        >
+                          Realized from sales: {formatMoney(h.realizedGain, h.currency)}
+                        </span>
                       </div>
+                      {valuationById.get(h.id)?.message && (
+                        <p className="text-sm text-amber-600 dark:text-amber-400">{valuationById.get(h.id)?.message}</p>
+                      )}
                       <TransactionList
                         portfolioId={portfolioId}
                         transactions={transactions.filter((t) => t.holdingId === h.id)}
@@ -105,6 +135,11 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
           )
         })}
       </TableBody>
+      <TableCaption className="text-left">
+        <strong>Cost</strong>: what you paid for the shares you still hold, fees included (avg = per share).{' '}
+        <strong>Value</strong>: shares × current price, with the gain or loss if you sold today.{' '}
+        Gains from shares already sold are under each holding. Prices from Yahoo Finance, may be delayed.
+      </TableCaption>
     </Table>
   )
 }
