@@ -28,6 +28,11 @@ export function formatQuantity(value: string) {
   return formatter('q', { maximumFractionDigits: 8 }).format(value as Decimal)
 }
 
+/** Plain number, e.g. a rate "5.8300" -> "5.83". No arithmetic: the string is formatted as-is. */
+export function formatNumber(value: string, maxDecimals = 2) {
+  return formatter(`n:${maxDecimals}`, { maximumFractionDigits: maxDecimals }).format(value as Decimal)
+}
+
 /** "2026-01-10" -> locale date. Formatted in UTC so the day never shifts with the browser's time zone. */
 export function formatDate(isoDate: string) {
   return new Date(`${isoDate}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', dateStyle: 'medium' })

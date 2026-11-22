@@ -48,14 +48,11 @@ export type Transaction = {
   note: string | null
 }
 
-export type CashBalance = { currency: string; balance: string }
-
 // Nested under the portfolio's own key (['portfolios', id, ...]), so invalidating
 // portfolioKeys.detail(id) refreshes the portfolio and all of its ledger data in one call.
 export const ledgerKeys = {
   holdings: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'holdings'] as const,
   transactions: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'transactions'] as const,
-  cash: (portfolioId: number) => [...portfolioKeys.detail(portfolioId), 'cash'] as const,
 }
 
 export function useHoldings(portfolioId: number) {
@@ -72,12 +69,6 @@ export function useTransactions(portfolioId: number) {
   })
 }
 
-export function useCash(portfolioId: number) {
-  return useQuery({
-    queryKey: ledgerKeys.cash(portfolioId),
-    queryFn: () => apiGet<CashBalance[]>(`/api/portfolios/${portfolioId}/cash`),
-  })
-}
 
 // Mirrors com.morediv.portfolio.HoldingRequest.
 export type HoldingInput = {
@@ -91,9 +82,7 @@ export type HoldingInput = {
   initialBuy?: { tradeDate: string; quantity?: string; price?: string; fee?: string }
 }
 
-export const CASH_TYPES: TransactionType[] = ['DEPOSIT', 'WITHDRAWAL', 'FEE', 'MARGIN_INTEREST']
-
-// Any ledger write can change holdings, transactions and cash, so refresh everything under the portfolio.
+// Any ledger write changes holdings and transactions, so refresh everything under the portfolio.
 function useInvalidatePortfolio(portfolioId: number) {
   const queryClient = useQueryClient()
   return () => queryClient.invalidateQueries({ queryKey: portfolioKeys.detail(portfolioId) })

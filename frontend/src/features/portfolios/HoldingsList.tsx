@@ -79,7 +79,7 @@ export function HoldingsList({ portfolioId }: { portfolioId: number }) {
                 <TableCell className="text-right">
                   <ConfirmDeleteButton
                     title={`Delete ${h.symbol}?`}
-                    description="This also deletes all of its buy and sell transactions, which changes your cash balance."
+                    description="This also deletes all of its buy and sell transactions. It cannot be undone."
                     onConfirm={() => deleteHolding.mutateAsync(h.id)}
                   />
                 </TableCell>

@@ -4,10 +4,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AddHoldingDialog } from './AddHoldingDialog'
 import { usePortfolio } from './api'
-import { CashDialog } from './CashDialog'
-import { CashHistory } from './CashHistory'
-import { CashSummary } from './CashSummary'
 import { HoldingsList } from './HoldingsList'
+import { MarginDialog } from './MarginDialog'
+import { MarginSummary } from './MarginSummary'
 
 export function PortfolioDetailPage() {
   const id = Number(useParams().id)
@@ -39,12 +38,12 @@ export function PortfolioDetailPage() {
         <HoldingsList portfolioId={id} />
       </Section>
 
-      <Section title="Cash" action={<CashDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
-        <div className="flex flex-col gap-4">
-          <CashSummary portfolioId={id} />
-          <CashHistory portfolioId={id} />
-        </div>
-      </Section>
+      {/* Rendered only for margin portfolios: `cond && <X />` renders nothing when cond is false. */}
+      {portfolio.marginEnabled && (
+        <Section title="Margin loan" action={<MarginDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
+          <MarginSummary portfolioId={id} />
+        </Section>
+      )}
     </div>
   )
 }
