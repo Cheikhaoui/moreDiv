@@ -26,6 +26,7 @@ export const portfolioKeys = {
   all: ['portfolios'] as const,
   list: () => [...portfolioKeys.all, 'list'] as const,
   detail: (id: number) => [...portfolioKeys.all, id] as const,
+  value: (id: number) => [...portfolioKeys.detail(id), 'value'] as const,
 }
 
 export function usePortfolios() {
@@ -39,6 +40,27 @@ export function usePortfolio(id: number) {
   return useQuery({
     queryKey: portfolioKeys.detail(id),
     queryFn: () => apiGet<Portfolio>(`/api/portfolios/${id}`),
+  })
+}
+
+// Mirrors com.morediv.portfolio.PortfolioValueResponse. Amounts in the base currency.
+export type PortfolioValue = {
+  baseCurrency: string
+  holdingsValue: string
+  /** null when the loan's currency could not be converted; netValue is then null too. */
+  loan: string | null
+  /** holdingsValue - loan */
+  netValue: string | null
+  holdingsNotValued: number
+}
+
+/** Live value: loaded per portfolio after the list, so the list shows at once. */
+export function usePortfolioValue(id: number) {
+  return useQuery({
+    queryKey: portfolioKeys.value(id),
+    queryFn: () => apiGet<PortfolioValue>(`/api/portfolios/${id}/value`),
+    staleTime: 60_000, // prices are cached for a minute on the server anyway
+    retry: false,
   })
 }
 

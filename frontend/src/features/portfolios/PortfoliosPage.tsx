@@ -1,9 +1,11 @@
 import { Link } from 'react-router'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ConfirmDeleteButton } from '@/components/common/ConfirmDeleteButton'
-import { useDeletePortfolio, usePortfolios } from './api'
+import { formatMoney, signOf } from '@/lib/format'
+import { useDeletePortfolio, usePortfolioValue, usePortfolios } from './api'
 
 export function PortfoliosPage() {
   // No subscribe/unsubscribe, no async pipe: the hook re-renders this component when the data arrives.
@@ -33,6 +35,7 @@ export function PortfoliosPage() {
               <TableHead>Broker</TableHead>
               <TableHead>Currency</TableHead>
               <TableHead>Margin</TableHead>
+              <TableHead className="text-right">Net value</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -51,6 +54,9 @@ export function PortfoliosPage() {
                   {p.marginEnabled ? <Badge>Enabled</Badge> : <Badge variant="outline">Off</Badge>}
                 </TableCell>
                 <TableCell className="text-right">
+                  <NetValueCell portfolioId={p.id} />
+                </TableCell>
+                <TableCell className="text-right">
                   <Button variant="outline" size="sm" asChild>
                     <Link to={`/portfolios/${p.id}`}>Open</Link>
                   </Button>
@@ -67,6 +73,36 @@ export function PortfoliosPage() {
             ))}
           </TableBody>
         </Table>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Each row fetches its own value. A hook can't be called inside .map(), so the row's cell is its own
+ * component: like a child Angular component with its own service call, rendered once per portfolio.
+ */
+function NetValueCell({ portfolioId }: { portfolioId: number }) {
+  const { data: v, isPending, isError } = usePortfolioValue(portfolioId)
+
+  if (isPending) return <span className="text-muted-foreground">…</span>
+  if (isError || v.netValue === null) return <span className="text-muted-foreground">unavailable</span>
+
+  const hasLoan = v.loan !== null && signOf(v.loan) !== 0
+  return (
+    <div>
+      <div className={cn('font-medium tabular-nums', signOf(v.netValue) < 0 && 'text-destructive')}>
+        {formatMoney(v.netValue, v.baseCurrency)}
+      </div>
+      {hasLoan && (
+        <div className="text-xs text-muted-foreground tabular-nums">
+          {formatMoney(v.holdingsValue, v.baseCurrency)} − loan {formatMoney(v.loan!, v.baseCurrency)}
+        </div>
+      )}
+      {v.holdingsNotValued > 0 && (
+        <div className="text-xs text-amber-700 dark:text-amber-400">
+          {v.holdingsNotValued} holding{v.holdingsNotValued > 1 ? 's' : ''} without price left out
+        </div>
       )}
     </div>
   )
