@@ -82,12 +82,16 @@ export function useCash(portfolioId: number) {
 // Mirrors com.morediv.portfolio.HoldingRequest.
 export type HoldingInput = {
   symbol: string
-  exchange: string
-  isin: string
-  name: string
+  exchange?: string
+  isin?: string
+  name?: string
   currency: string
   assetType: AssetType
+  /** The first purchase, created together with the holding (one request, one DB transaction). */
+  initialBuy?: { tradeDate: string; quantity?: string; price?: string; fee?: string }
 }
+
+export const CASH_TYPES: TransactionType[] = ['DEPOSIT', 'WITHDRAWAL', 'FEE', 'MARGIN_INTEREST']
 
 // Any ledger write can change holdings, transactions and cash, so refresh everything under the portfolio.
 function useInvalidatePortfolio(portfolioId: number) {

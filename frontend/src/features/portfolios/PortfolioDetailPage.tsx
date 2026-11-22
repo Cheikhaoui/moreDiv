@@ -3,11 +3,11 @@ import { Section } from '@/components/common/Section'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AddHoldingDialog } from './AddHoldingDialog'
-import { AddTransactionDialog } from './AddTransactionDialog'
 import { usePortfolio } from './api'
+import { CashDialog } from './CashDialog'
+import { CashHistory } from './CashHistory'
 import { CashSummary } from './CashSummary'
-import { HoldingsTable } from './HoldingsTable'
-import { TransactionsTable } from './TransactionsTable'
+import { HoldingsList } from './HoldingsList'
 
 export function PortfolioDetailPage() {
   const id = Number(useParams().id)
@@ -16,8 +16,6 @@ export function PortfolioDetailPage() {
   if (isPending) return <p className="text-muted-foreground">Loading…</p>
   if (isError) return <p className="text-destructive">Could not load portfolio: {error.message}</p>
 
-  // Each section below runs its own query. They load in parallel and show their own
-  // loading/error states, so a slow transactions list doesn't hold up the holdings.
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-start justify-between gap-4">
@@ -37,14 +35,15 @@ export function PortfolioDetailPage() {
         </Button>
       </div>
 
-      <Section title="Cash">
-        <CashSummary portfolioId={id} />
-      </Section>
       <Section title="Holdings" action={<AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />}>
-        <HoldingsTable portfolioId={id} />
+        <HoldingsList portfolioId={id} />
       </Section>
-      <Section title="Transactions" action={<AddTransactionDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
-        <TransactionsTable portfolioId={id} />
+
+      <Section title="Cash" action={<CashDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
+        <div className="flex flex-col gap-4">
+          <CashSummary portfolioId={id} />
+          <CashHistory portfolioId={id} />
+        </div>
       </Section>
     </div>
   )

@@ -13,7 +13,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { useCreateHolding, type AssetType, type HoldingInput } from './ledgerApi'
+import { decimal, text } from '@/lib/form'
+import { todayIso } from '@/lib/format'
+import { useCreateHolding, type AssetType } from './ledgerApi'
 
 const ASSET_TYPES: AssetType[] = ['STOCK', 'ETF', 'REIT', 'FUND']
 
@@ -25,17 +27,29 @@ export function AddHoldingDialog({ portfolioId, defaultCurrency }: { portfolioId
       <DialogTrigger asChild>
         <Button size="sm">Add holding</Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add holding</DialogTitle>
-          <DialogDescription>A stock or fund you hold. Buys and sells are added as transactions.</DialogDescription>
+          <DialogDescription>The stock and your first purchase. Later buys and sells go on the holding itself.</DialogDescription>
         </DialogHeader>
-        {/* The dialog's content is unmounted when it closes, so the form starts fresh on every open:
-            no manual "reset form" code needed. */}
+        {/* The dialog's content is unmounted when it closes, so the form starts fresh on every open. */}
         <HoldingForm portfolioId={portfolioId} defaultCurrency={defaultCurrency} onDone={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   )
+}
+
+type FormState = {
+  symbol: string
+  exchange: string
+  name: string
+  isin: string
+  currency: string
+  assetType: AssetType
+  tradeDate: string
+  quantity: string
+  price: string
+  fee: string
 }
 
 function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
@@ -43,20 +57,37 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
   defaultCurrency: string
   onDone: () => void
 }) {
-  const [form, setForm] = useState<HoldingInput>({
-    symbol: '', exchange: '', isin: '', name: '', currency: defaultCurrency, assetType: 'STOCK',
+  const [form, setForm] = useState<FormState>({
+    symbol: '', exchange: '', name: '', isin: '', currency: defaultCurrency, assetType: 'STOCK',
+    tradeDate: todayIso(), quantity: '', price: '', fee: '',
   })
   const createHolding = useCreateHolding(portfolioId)
   const errors = fieldErrorsOf(createHolding.error)
   const generalError = generalErrorOf(createHolding.error)
 
-  function update<K extends keyof HoldingInput>(field: K, value: HoldingInput[K]) {
+  function update<K extends keyof FormState>(field: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    createHolding.mutate(form, { onSuccess: onDone })
+    createHolding.mutate(
+      {
+        symbol: form.symbol,
+        exchange: text(form.exchange),
+        name: text(form.name),
+        isin: text(form.isin),
+        currency: form.currency,
+        assetType: form.assetType,
+        initialBuy: {
+          tradeDate: form.tradeDate,
+          quantity: decimal(form.quantity),
+          price: decimal(form.price),
+          fee: decimal(form.fee),
+        },
+      },
+      { onSuccess: onDone },
+    )
   }
 
   return (
@@ -94,6 +125,29 @@ function HoldingForm({ portfolioId, defaultCurrency, onDone }: {
             aria-invalid={!!errors.isin} onChange={(e) => update('isin', e.target.value.toUpperCase())} />
         </Field>
       </div>
+
+      <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
+        <legend className="px-1 text-sm font-medium">First purchase</legend>
+        <div className="grid grid-cols-2 gap-4">
+          <Field id="tradeDate" label="Date" error={errors['initialBuy.tradeDate']}>
+            <Input id="tradeDate" type="date" value={form.tradeDate} max={todayIso()}
+              aria-invalid={!!errors['initialBuy.tradeDate']} onChange={(e) => update('tradeDate', e.target.value)} />
+          </Field>
+          <Field id="quantity" label="Shares" error={errors['initialBuy.quantity']}>
+            <Input id="quantity" inputMode="decimal" value={form.quantity} placeholder="10"
+              aria-invalid={!!errors['initialBuy.quantity']} onChange={(e) => update('quantity', e.target.value)} />
+          </Field>
+          <Field id="price" label={`Price per share (${form.currency || '—'})`} error={errors['initialBuy.price']}>
+            <Input id="price" inputMode="decimal" value={form.price} placeholder="60.50"
+              aria-invalid={!!errors['initialBuy.price']} onChange={(e) => update('price', e.target.value)} />
+          </Field>
+          <Field id="fee" label="Fee (optional)" error={errors['initialBuy.fee']}>
+            <Input id="fee" inputMode="decimal" value={form.fee} placeholder="0"
+              aria-invalid={!!errors['initialBuy.fee']} onChange={(e) => update('fee', e.target.value)} />
+          </Field>
+        </div>
+      </fieldset>
+
       {generalError && <p className="text-sm text-destructive">{generalError}</p>}
       <DialogFooter>
         <Button type="submit" disabled={createHolding.isPending}>
