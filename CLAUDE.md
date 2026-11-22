@@ -9,7 +9,9 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - **Backend:** Java 25, Spring Boot 4.1.x, Maven (wrapper), modular monolith
 - **Database:** PostgreSQL 18 + Flyway migrations (Hibernate `ddl-auto=validate`; Flyway owns the schema)
 - **Auth (later):** Spring Security + JWT
-- **AI (later):** Spring AI 2.x with Claude, using tool calling
+- **AI:** Claude via the official Anthropic Java SDK (`com.anthropic:anthropic-java`), model `claude-opus-5-5`.
+  Key only from the `ANTHROPIC_API_KEY` env var. Used today to read imported statements (`statement` feature);
+  the advisor (later) will use tool calling the same way
 - **API docs:** springdoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`)
 - **Frontend:** React 19 + TypeScript + Vite, TanStack Query, Tailwind v4 + shadcn/ui, Recharts (later)
 - **Mobile (later):** Capacitor wraps the web app, so the frontend must stay a **static build with no SSR**
@@ -21,7 +23,7 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - Check current stable versions before adding or upgrading anything; don't rely on memory for version numbers.
 - **The LLM never does financial math.** Margin calculations, dividend projections and risk limits are
   plain, unit-tested Java. The LLM only calls them as tools and explains the results.
-- Backend packages by feature under `com.morediv`: `portfolio`, `dividend`, `marketdata`, `advisor`, `auth`
+- Backend packages by feature under `com.morediv`: `portfolio`, `dividend`, `marketdata`, `statement`, `advisor`, `auth`
   (plus `health`). Each feature owns its controller, service, repository and entities.
   Keep classes package-private unless another feature needs them.
 - Keep it simple: no microservices, Kafka, Redis or Kubernetes.
@@ -46,7 +48,7 @@ docker compose up -d            # start Postgres (rijk/rijk, db "rijk"; old name
 docker compose down             # stop (add -v to wipe data)
 
 # Backend (run from backend/; needs JDK 25: export JAVA_HOME=$(/usr/libexec/java_home -v 25))
-./mvnw spring-boot:run          # run against docker-compose Postgres
+./mvnw spring-boot:run          # run against docker-compose Postgres (export ANTHROPIC_API_KEY=... for Import)
 ./mvnw test                     # unit + integration tests (Testcontainers, needs Docker)
 ./mvnw spring-boot:test-run     # run app with a throwaway Testcontainers Postgres (TestMoreDivApplication)
 

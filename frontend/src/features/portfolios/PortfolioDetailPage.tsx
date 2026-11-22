@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { AddHoldingDialog } from './AddHoldingDialog'
 import { usePortfolio } from './api'
 import { HoldingsList } from './HoldingsList'
+import { ImportDialog } from './ImportDialog'
 import { MarginDialog } from './MarginDialog'
 import { MarginSummary } from './MarginSummary'
 
@@ -34,7 +35,15 @@ export function PortfolioDetailPage() {
         </Button>
       </div>
 
-      <Section title="Holdings" action={<AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />}>
+      <Section
+        title="Holdings"
+        action={
+          <div className="flex gap-2">
+            <ImportDialog portfolioId={id} />
+            <AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />
+          </div>
+        }
+      >
         <HoldingsList portfolioId={id} />
       </Section>
 

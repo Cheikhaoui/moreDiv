@@ -40,13 +40,15 @@ export function generalErrorOf(error: unknown): string | null {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // FormData (file uploads) is sent as-is: the browser sets the multipart Content-Type with its boundary.
+  const isForm = body instanceof FormData
   const response = await fetch(`${BASE_URL}${path}`, {
     method,
     headers: {
       Accept: 'application/json',
-      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(body !== undefined && !isForm && { 'Content-Type': 'application/json' }),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   })
 
   if (!response.ok) {
@@ -63,4 +65,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const apiGet = <T>(path: string) => request<T>('GET', path)
 export const apiPost = <T>(path: string, body: unknown) => request<T>('POST', path, body)
 export const apiPut = <T>(path: string, body: unknown) => request<T>('PUT', path, body)
+/** Uploads one file as multipart/form-data under the given field name. */
+export function apiUpload<T>(path: string, file: File, field = 'file') {
+  const form = new FormData()
+  form.append(field, file)
+  return request<T>('POST', path, form)
+}
 export const apiDelete = (path: string) => request<void>('DELETE', path)
