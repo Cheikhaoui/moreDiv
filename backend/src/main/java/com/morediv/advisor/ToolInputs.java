@@ -1,0 +1,55 @@
+package com.morediv.advisor;
+
+import com.fasterxml.jackson.annotation.JsonClassDescription;
+import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import com.fasterxml.jackson.annotation.JsonTypeName;
+
+/**
+ * Inputs of the tools Claude may call. The SDK turns each record into a strict JSON schema; the name comes
+ * from @JsonTypeName and the description from @JsonClassDescription (Jackson 2 annotations, read by the SDK).
+ */
+final class ToolInputs {
+
+    private ToolInputs() {
+    }
+
+    /** get_portfolio takes no input; the SDK can't derive a schema without properties, so it is declared by hand. */
+    static final String GET_PORTFOLIO = "get_portfolio";
+    static final String GET_PORTFOLIO_DESCRIPTION = """
+            The user's portfolio at live prices: every open holding (shares, cost, price, value, weight, gain,
+            dividends received), totals in the base currency, margin loan, loan-to-value and how far prices can
+            fall, estimated dividend income from the last 12 months' dividends, and progress towards the
+            monthly income goal. Call it whenever the answer depends on the portfolio.""";
+
+    @JsonTypeName("get_stock_info")
+    @JsonClassDescription("""
+            Live price and dividend facts for one stock or ETF: name, exchange, price, dividend per share over
+            the last 12 months, dividend yield, and dividends per share for each of the last 5 calendar years
+            with the change against the previous year. London prices are converted from pence to pounds.""")
+    record GetStockInfo(
+            @JsonPropertyDescription("Yahoo Finance symbol with exchange suffix, e.g. KO, ASML.AS, HSBA.L, ULVR.L")
+            String symbol) {
+    }
+
+    @JsonTypeName("search_stocks")
+    @JsonClassDescription("Find Yahoo Finance symbols by company name, ticker or ISIN. Returns up to 8 matches.")
+    record SearchStocks(
+            @JsonPropertyDescription("Company name, ticker or ISIN, e.g. \"Unilever\" or \"NL0010273215\"")
+            String query) {
+    }
+
+    @JsonTypeName("simulate_purchase")
+    @JsonClassDescription("""
+            What buying a stock for an amount would do: whole shares bought, cost, money left, expected yearly
+            dividends, the stock's weight afterwards, and (when paid with the margin loan) the new loan,
+            loan-to-value and yearly interest. Compares the result with the user's maximum loan-to-value goal.
+            Fees are not included.""")
+    record SimulatePurchase(
+            @JsonPropertyDescription("Yahoo Finance symbol, e.g. KO")
+            String symbol,
+            @JsonPropertyDescription("Amount to invest in the portfolio's base currency, as a decimal string, e.g. \"500\"")
+            String amount,
+            @JsonPropertyDescription("true to pay with the margin loan (borrowing), false to pay with cash")
+            boolean fundedWithLoan) {
+    }
+}

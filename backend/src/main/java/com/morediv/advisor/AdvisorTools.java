@@ -1,0 +1,243 @@
+package com.morediv.advisor;
+
+import com.morediv.advisor.AdvisorCalculator.PerShare;
+import com.morediv.advisor.AdvisorCalculator.YearTotal;
+import com.morediv.marketdata.DividendEvent;
+import com.morediv.marketdata.InstrumentMatch;
+import com.morediv.marketdata.MarketDataProvider;
+import com.morediv.marketdata.MarketDataUnavailableException;
+import com.morediv.marketdata.Quote;
+import com.morediv.marketdata.UnknownSymbolException;
+import com.morediv.portfolio.PortfolioSnapshot;
+import com.morediv.portfolio.PortfolioSnapshots;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import org.springframework.stereotype.Component;
+
+/**
+ * The read-only tools behind Claude's answers. Every figure is computed here or in the portfolio feature,
+ * never by the model. Results are plain records; the caller serializes them to JSON.
+ */
+@Component
+class AdvisorTools {
+
+    static final int SEARCH_LIMIT = 8;
+    static final int DIVIDEND_YEARS = 5;
+
+    private final PortfolioSnapshots portfolios;
+    private final MarketDataProvider marketData;
+
+    AdvisorTools(PortfolioSnapshots portfolios, MarketDataProvider marketData) {
+        this.portfolios = portfolios;
+        this.marketData = marketData;
+    }
+
+    // ---- get_portfolio ------------------------------------------------------------------------------------
+
+    /**
+     * @param dividendIncome                  per holding, from the last 12 months' dividends per share
+     * @param estimatedAnnualDividendIncome   sum of dividendIncome, base currency, gross (before withholding tax)
+     * @param dividendYieldOnValuePercent     estimatedAnnualDividendIncome / holdingsValue
+     * @param goalProgressPercent             estimated monthly income / goal monthly income
+     */
+    record PortfolioReport(PortfolioSnapshot portfolio, List<PositionIncome> dividendIncome,
+                           BigDecimal estimatedAnnualDividendIncome, BigDecimal estimatedMonthlyDividendIncome,
+                           BigDecimal dividendYieldOnValuePercent, BigDecimal goalMonthlyIncome,
+                           BigDecimal goalProgressPercent, BigDecimal goalMaxLoanToValuePercent,
+                           Boolean loanToValueAboveGoalMax, List<String> notes) {
+    }
+
+    /** Money per share in the holding's currency; income in the base currency. */
+    record PositionIncome(String symbol, String currency, BigDecimal dividendPerShareLast12Months,
+                          BigDecimal yieldOnPricePercent, BigDecimal yieldOnCostPercent,
+                          BigDecimal estimatedAnnualIncomeInBase) {
+    }
+
+    PortfolioReport portfolio(long portfolioId, GoalResponse goals, LocalDate today) {
+        PortfolioSnapshot s = portfolios.snapshot(portfolioId);
+        var notes = new ArrayList<String>();
+
+        List<CompletableFuture<PositionIncome>> futures;
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            futures = s.positions().stream()
+                    .map(p -> CompletableFuture.supplyAsync(() -> income(p, today, notes), executor))
+                    .toList();
+        }
+        List<PositionIncome> incomes = futures.stream().map(CompletableFuture::join).toList();
+
+        BigDecimal annual = incomes.stream()
+                .map(PositionIncome::estimatedAnnualIncomeInBase)
+                .filter(v -> v != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        annual = AdvisorCalculator.money(annual);
+        BigDecimal monthly = AdvisorCalculator.monthly(annual);
+        BigDecimal target = goals == null ? null : goals.targetMonthlyIncome();
+        BigDecimal maxLtv = goals == null ? null : goals.maxLoanToValuePercent();
+        Boolean aboveMax = maxLtv == null || s.loanToValuePercent() == null
+                ? null : s.loanToValuePercent().compareTo(maxLtv) > 0;
+        if (s.holdingsNotValued() > 0) {
+            notes.add(s.holdingsNotValued() + " holding(s) have no live price and are left out of the totals.");
+        }
+        notes.add("Dividend income is gross (before withholding tax) and assumes the last 12 months' dividends repeat.");
+
+        return new PortfolioReport(s, incomes, annual, monthly, AdvisorCalculator.percent(annual, s.holdingsValue()),
+                target, AdvisorCalculator.percent(monthly, target), maxLtv, aboveMax, List.copyOf(notes));
+    }
+
+    private PositionIncome income(PortfolioSnapshot.Position p, LocalDate today, List<String> notes) {
+        BigDecimal perShare;
+        try {
+            perShare = AdvisorCalculator.trailingTwelveMonths(dividendsIn(p.symbol(), p.currency(), today.minusYears(1)), today);
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            synchronized (notes) {
+                notes.add("Dividends of " + p.symbol() + " could not be loaded.");
+            }
+            return new PositionIncome(p.symbol(), p.currency(), null, null, null, null);
+        }
+        BigDecimal income = p.rateToBase() == null ? null : AdvisorCalculator.annualIncome(p.shares(), perShare, p.rateToBase());
+        return new PositionIncome(p.symbol(), p.currency(), perShare, AdvisorCalculator.percent(perShare, p.price()),
+                AdvisorCalculator.percent(perShare, p.averageCost()), income);
+    }
+
+    // ---- get_stock_info -----------------------------------------------------------------------------------
+
+    record StockInfo(String symbol, String name, String exchange, BigDecimal price, String currency, Instant priceTime,
+                     BigDecimal dividendPerShareLast12Months, BigDecimal dividendYieldPercent,
+                     List<YearTotal> dividendsPerShareByYear, String note) {
+    }
+
+    StockInfo stockInfo(String symbol, LocalDate today) {
+        String sym = symbol(symbol);
+        Quote q = quote(sym);
+        var price = Price.of(q.price(), q.currency());
+        List<PerShare> dividends;
+        try {
+            dividends = dividendsIn(sym, price.currency(), LocalDate.of(today.getYear() - DIVIDEND_YEARS, 1, 1));
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            return new StockInfo(q.symbol(), q.name(), q.exchangeName(), price.amount(), price.currency(), q.marketTime(),
+                    null, null, List.of(), "Dividend history could not be loaded right now.");
+        }
+        BigDecimal ttm = AdvisorCalculator.trailingTwelveMonths(dividends, today);
+        return new StockInfo(q.symbol(), q.name(), q.exchangeName(), price.amount(), price.currency(), q.marketTime(),
+                ttm, AdvisorCalculator.percent(ttm, price.amount()), AdvisorCalculator.byYear(dividends, today),
+                dividends.isEmpty() ? "No dividends in the last " + DIVIDEND_YEARS + " years." : null);
+    }
+
+    // ---- search_stocks ------------------------------------------------------------------------------------
+
+    List<InstrumentMatch> search(String query) {
+        if (query == null || query.isBlank()) {
+            throw new ToolException("Give a company name, ticker or ISIN to search for.");
+        }
+        try {
+            return marketData.search(query.strip()).stream().limit(SEARCH_LIMIT).toList();
+        } catch (MarketDataUnavailableException e) {
+            throw new ToolException("Stock search is not available right now.");
+        }
+    }
+
+    // ---- simulate_purchase --------------------------------------------------------------------------------
+
+    record PurchaseReport(String symbol, String name, String baseCurrency, BigDecimal amount, BigDecimal price,
+                          String priceCurrency, BigDecimal rateToBase, boolean fundedWithLoan,
+                          AdvisorCalculator.Purchase result, BigDecimal goalMaxLoanToValuePercent,
+                          Boolean exceedsGoalMaxLoanToValue, List<String> notes) {
+    }
+
+    PurchaseReport simulatePurchase(long portfolioId, GoalResponse goals, String symbol, String amountText,
+                                    boolean fundedWithLoan, LocalDate today) {
+        BigDecimal amount;
+        try {
+            amount = new BigDecimal(amountText.strip());
+        } catch (NumberFormatException | NullPointerException e) {
+            throw new ToolException("amount must be a decimal number such as \"500\".");
+        }
+        if (amount.signum() <= 0) {
+            throw new ToolException("amount must be positive.");
+        }
+        String sym = symbol(symbol);
+        Quote q = quote(sym);
+        var price = Price.of(q.price(), q.currency());
+        PortfolioSnapshot s = portfolios.snapshot(portfolioId);
+        if (s.loan() == null) {
+            throw new ToolException("The margin loan could not be converted to " + s.baseCurrency() + " right now.");
+        }
+        BigDecimal rate;
+        try {
+            rate = marketData.exchangeRate(price.currency(), s.baseCurrency());
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            throw new ToolException("No exchange rate from " + price.currency() + " to " + s.baseCurrency() + " right now.");
+        }
+        var notes = new ArrayList<String>();
+        BigDecimal perShare;
+        try {
+            perShare = AdvisorCalculator.trailingTwelveMonths(dividendsIn(sym, price.currency(), today.minusYears(1)), today);
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            perShare = BigDecimal.ZERO;
+            notes.add("Dividends could not be loaded; expected dividends are shown as 0.");
+        }
+        BigDecimal currentValue = s.positions().stream()
+                .filter(p -> p.symbol().equalsIgnoreCase(sym) && p.marketValueInBase() != null)
+                .map(PortfolioSnapshot.Position::marketValueInBase)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (fundedWithLoan && !s.marginEnabled()) {
+            notes.add("Margin is not enabled for this portfolio.");
+        }
+        if (fundedWithLoan && s.loanAnnualRatePercent() == null) {
+            notes.add("No loan interest rate is recorded, so the interest cost is unknown.");
+        }
+        notes.add("Whole shares only; broker fees and taxes are not included.");
+
+        var result = AdvisorCalculator.purchase(amount, price.amount(), rate, perShare, s.holdingsValue(), currentValue,
+                s.loan(), fundedWithLoan, s.loanAnnualRatePercent());
+        BigDecimal maxLtv = goals == null ? null : goals.maxLoanToValuePercent();
+        Boolean exceeds = maxLtv == null || result.loanToValueAfterPercent() == null
+                ? null : result.loanToValueAfterPercent().compareTo(maxLtv) > 0;
+        return new PurchaseReport(q.symbol(), q.name(), s.baseCurrency(), amount, price.amount(), price.currency(), rate,
+                fundedWithLoan, result, maxLtv, exceeds, List.copyOf(notes));
+    }
+
+    // ---- helpers ------------------------------------------------------------------------------------------
+
+    /** London quotes and dividends are in pence ("GBp"); everything the tools return is in pounds. */
+    record Price(BigDecimal amount, String currency) {
+        static Price of(BigDecimal amount, String currency) {
+            return "GBp".equals(currency) ? new Price(amount.movePointLeft(2), "GBP") : new Price(amount, currency);
+        }
+    }
+
+    private Quote quote(String symbol) {
+        try {
+            return marketData.quote(symbol);
+        } catch (UnknownSymbolException e) {
+            throw new ToolException("Unknown symbol " + symbol + ". Use search_stocks to find the right one.");
+        } catch (MarketDataUnavailableException e) {
+            throw new ToolException("Market data for " + symbol + " is not available right now.");
+        }
+    }
+
+    /** Dividends converted like prices; payments in another currency than {@code currency} are left out. */
+    private List<PerShare> dividendsIn(String symbol, String currency, LocalDate from) {
+        var result = new ArrayList<PerShare>();
+        for (DividendEvent e : marketData.dividends(symbol, from)) {
+            var p = Price.of(e.amount(), e.currency() == null ? currency : e.currency());
+            if (p.currency().equalsIgnoreCase(currency)) {
+                result.add(new PerShare(e.exDate(), p.amount()));
+            }
+        }
+        return result;
+    }
+
+    private static String symbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            throw new ToolException("symbol is required.");
+        }
+        return symbol.strip().toUpperCase(Locale.ROOT);
+    }
+}
