@@ -46,10 +46,10 @@ class HoldingValuationService {
         try {
             quote = marketData.quote(h.symbol());
         } catch (UnknownSymbolException e) {
-            return HoldingValuationResponse.failed(h.id(), Status.UNKNOWN_SYMBOL,
+            return HoldingValuationResponse.failed(h.id(), h.currency(), Status.UNKNOWN_SYMBOL,
                     "No price found for " + h.symbol() + ". Check the symbol.");
         } catch (MarketDataUnavailableException e) {
-            return HoldingValuationResponse.failed(h.id(), Status.UNAVAILABLE, "Price temporarily unavailable.");
+            return HoldingValuationResponse.failed(h.id(), h.currency(), Status.UNAVAILABLE, "Price temporarily unavailable.");
         }
 
         BigDecimal price = quote.price();
@@ -59,11 +59,11 @@ class HoldingValuationService {
             currency = "GBP";
         }
         if (currency == null || !currency.equalsIgnoreCase(h.currency())) {
-            return HoldingValuationResponse.failed(h.id(), Status.CURRENCY_MISMATCH,
+            return HoldingValuationResponse.failed(h.id(), h.currency(), Status.CURRENCY_MISMATCH,
                     "%s is priced in %s but the holding is in %s. Check the symbol (e.g. ASML.AS for Amsterdam)."
                             .formatted(h.symbol(), currency, h.currency()));
         }
-        return HoldingValuationResponse.ok(h.id(), price, quote.marketTime(),
+        return HoldingValuationResponse.ok(h.id(), h.currency(), price, quote.marketTime(),
                 ValuationCalculator.value(h.quantity(), h.costBasis(), price));
     }
 }

@@ -16,9 +16,17 @@ import org.springframework.web.bind.annotation.RestController;
 class MarginController {
 
     private final MarginService service;
+    private final MarginMetricsService metrics;
 
-    MarginController(MarginService service) {
+    MarginController(MarginService service, MarginMetricsService metrics) {
         this.service = service;
+        this.metrics = metrics;
+    }
+
+    /** Loan-to-value, yearly interest and drawdown cushion, in the portfolio's base currency (live prices). */
+    @GetMapping("/metrics")
+    MarginMetricsResponse metrics(@PathVariable long portfolioId) {
+        return metrics.metrics(portfolioId);
     }
 
     /** The current loan (newest entry) plus the full history, newest first. */

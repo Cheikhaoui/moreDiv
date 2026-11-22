@@ -47,4 +47,37 @@ class MarginCalculatorTest {
         assertThatThrownBy(() -> MarginCalculator.balanceAfter(BigDecimal.TEN, LoanChange.BORROW, BigDecimal.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @ParameterizedTest
+    @CsvSource({
+            "10000, 50000, 20.00",
+            "10000, 30000, 33.33",
+            "0,     50000, 0.00",
+    })
+    void loanToValueIsLoanDividedByPortfolioValue(BigDecimal loan, BigDecimal value, BigDecimal expected) {
+        assertThat(MarginCalculator.loanToValuePercent(loan, value)).isEqualTo(expected);
+    }
+
+    @Test
+    void loanToValueIsUnknownWithoutPortfolioValue() {
+        assertThat(MarginCalculator.loanToValuePercent(BigDecimal.TEN, BigDecimal.ZERO)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // loan, value, limit %, max drop %
+            "10000, 50000, 30, 33.33",   // limit reached at 33,333.33: a 33.333...% fall, rounded down
+            "10000, 50000, 50, 60.00",   // at 20,000
+            "10000, 50000, 20, 0.00",    // already exactly at the limit
+            "20000, 50000, 30, 0.00",    // already above the limit (40 %)
+            "0,     50000, 30, 100.00",  // no loan: nothing to reach
+    })
+    void maxDropBeforeReachingALoanToValueLimit(BigDecimal loan, BigDecimal value, BigDecimal limit, BigDecimal expected) {
+        assertThat(MarginCalculator.maxDropPercent(loan, value, limit)).isEqualTo(expected);
+    }
+
+    @Test
+    void convertsWithRateToMoneyScale() {
+        assertThat(MarginCalculator.convert(new BigDecimal("969.90"), new BigDecimal("0.9112"))).isEqualTo(new BigDecimal("883.7729"));
+    }
 }
