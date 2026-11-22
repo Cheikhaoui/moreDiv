@@ -52,4 +52,31 @@ final class ToolInputs {
             @JsonPropertyDescription("true to pay with the margin loan (borrowing), false to pay with cash")
             boolean fundedWithLoan) {
     }
+
+    // ---- Overall chat (all portfolios) ----
+
+    static final String GET_ALL_PORTFOLIOS = "get_all_portfolios";
+    static final String GET_ALL_PORTFOLIOS_DESCRIPTION = """
+            All of the user's portfolios at live prices: for each portfolio the same report as get_portfolio
+            (holdings, totals, loan, loan-to-value, dividend income, goal progress against that portfolio's
+            goals), plus combined totals of all portfolios in one currency (value, loan, net value,
+            loan-to-value, dividend income, yield) and exposure per stock and per currency across portfolios
+            (the same stock in two portfolios is added up). Call it whenever the answer depends on the portfolios.""";
+
+    @JsonTypeName("simulate_purchase")
+    @JsonClassDescription("""
+            What buying a stock for an amount in one of the portfolios would do: whole shares bought, cost, money
+            left, expected yearly dividends, the stock's weight in that portfolio afterwards, and (when paid with
+            that portfolio's margin loan) the new loan, loan-to-value and yearly interest, compared with that
+            portfolio's maximum loan-to-value goal. Fees are not included.""")
+    record SimulatePurchaseInPortfolio(
+            @JsonPropertyDescription("Id of the portfolio to buy in, from get_all_portfolios (portfolio.portfolioId)")
+            long portfolioId,
+            @JsonPropertyDescription("Yahoo Finance symbol, e.g. KO")
+            String symbol,
+            @JsonPropertyDescription("Amount to invest in that portfolio's base currency, as a decimal string, e.g. \"500\"")
+            String amount,
+            @JsonPropertyDescription("true to pay with that portfolio's margin loan (borrowing), false to pay with cash")
+            boolean fundedWithLoan) {
+    }
 }

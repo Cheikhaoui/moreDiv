@@ -134,4 +134,58 @@ final class AdvisorCalculator {
                 interest,
                 percent(currentValueOfStock.add(cost), valueAfter));
     }
+
+    /**
+     * One portfolio's totals, in its base currency, for {@link #combine}.
+     *
+     * @param loan          null if the loan could not be converted (then the combined loan is unknown too)
+     * @param rateToCombined 1 unit of the portfolio's base currency in the combined currency
+     */
+    record PortfolioTotals(BigDecimal holdingsValue, BigDecimal loan, BigDecimal estimatedAnnualDividends,
+                           BigDecimal rateToCombined) {
+    }
+
+    /** All portfolios together in one currency. Loan, net value and loan-to-value are null if any loan is unknown. */
+    record Combined(String currency, BigDecimal holdingsValue, BigDecimal loan, BigDecimal netValue,
+                    BigDecimal loanToValuePercent, BigDecimal estimatedAnnualDividendIncome,
+                    BigDecimal estimatedMonthlyDividendIncome, BigDecimal dividendYieldOnValuePercent) {
+    }
+
+    static Combined combine(String currency, List<PortfolioTotals> portfolios) {
+        BigDecimal value = BigDecimal.ZERO;
+        BigDecimal loan = BigDecimal.ZERO;
+        BigDecimal dividends = BigDecimal.ZERO;
+        boolean loanKnown = true;
+        for (var p : portfolios) {
+            value = value.add(p.holdingsValue().multiply(p.rateToCombined()));
+            dividends = dividends.add(p.estimatedAnnualDividends().multiply(p.rateToCombined()));
+            if (p.loan() == null) {
+                loanKnown = false;
+            } else {
+                loan = loan.add(p.loan().multiply(p.rateToCombined()));
+            }
+        }
+        value = money(value);
+        dividends = money(dividends);
+        BigDecimal combinedLoan = loanKnown ? money(loan) : null;
+        return new Combined(currency, value, combinedLoan,
+                combinedLoan == null ? null : value.subtract(combinedLoan),
+                combinedLoan == null ? null : percent(combinedLoan, value),
+                dividends, monthly(dividends), percent(dividends, value));
+    }
+
+    /** A stock's or currency's share of all portfolios together. */
+    record Exposure(String key, BigDecimal value, BigDecimal weightPercent) {
+    }
+
+    /** Sums the values per key (e.g. the same stock held in two portfolios); largest first. */
+    static List<Exposure> exposure(List<Map.Entry<String, BigDecimal>> values) {
+        Map<String, BigDecimal> totals = new TreeMap<>();
+        values.forEach(e -> totals.merge(e.getKey(), e.getValue(), BigDecimal::add));
+        BigDecimal total = totals.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        return totals.entrySet().stream()
+                .map(e -> new Exposure(e.getKey(), money(e.getValue()), percent(e.getValue(), total)))
+                .sorted((a, b) -> b.value().compareTo(a.value()))
+                .toList();
+    }
 }

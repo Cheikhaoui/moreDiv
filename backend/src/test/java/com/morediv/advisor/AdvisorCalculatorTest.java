@@ -107,4 +107,42 @@ class AdvisorCalculatorTest {
     private static PerShare d(String date, String amount) {
         return new PerShare(LocalDate.parse(date), new BigDecimal(amount));
     }
+
+    @Test
+    void combinesPortfoliosInOneCurrency() {
+        // EUR portfolio + USD portfolio (1 USD = 0.9 EUR)
+        var c = AdvisorCalculator.combine("EUR", List.of(
+                new AdvisorCalculator.PortfolioTotals(new BigDecimal("10000"), new BigDecimal("2000"),
+                        new BigDecimal("400"), BigDecimal.ONE),
+                new AdvisorCalculator.PortfolioTotals(new BigDecimal("5000"), BigDecimal.ZERO,
+                        new BigDecimal("200"), new BigDecimal("0.9"))));
+
+        assertThat(c.holdingsValue()).isEqualTo("14500.00");
+        assertThat(c.loan()).isEqualTo("2000.00");
+        assertThat(c.netValue()).isEqualTo("12500.00");
+        assertThat(c.loanToValuePercent()).isEqualTo("13.79");
+        assertThat(c.estimatedAnnualDividendIncome()).isEqualTo("580.00");
+        assertThat(c.estimatedMonthlyDividendIncome()).isEqualTo("48.33");
+        assertThat(c.dividendYieldOnValuePercent()).isEqualTo("4.00");
+    }
+
+    @Test
+    void unknownLoanMakesCombinedLoanUnknown() {
+        var c = AdvisorCalculator.combine("EUR", List.of(
+                new AdvisorCalculator.PortfolioTotals(BigDecimal.TEN, null, BigDecimal.ZERO, BigDecimal.ONE)));
+        assertThat(c.loan()).isNull();
+        assertThat(c.netValue()).isNull();
+        assertThat(c.loanToValuePercent()).isNull();
+    }
+
+    @Test
+    void exposureSumsTheSameStockAcrossPortfolios() {
+        var e = AdvisorCalculator.exposure(List.of(
+                java.util.Map.entry("KO", new BigDecimal("300")), java.util.Map.entry("ASML.AS", new BigDecimal("500")),
+                java.util.Map.entry("KO", new BigDecimal("200"))));
+
+        assertThat(e).extracting(AdvisorCalculator.Exposure::key).containsExactly("ASML.AS", "KO");
+        assertThat(e.get(1).value()).isEqualTo("500.00");
+        assertThat(e.get(1).weightPercent()).isEqualTo("50.00");
+    }
 }

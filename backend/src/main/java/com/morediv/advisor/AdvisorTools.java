@@ -105,6 +105,65 @@ class AdvisorTools {
                 AdvisorCalculator.percent(perShare, p.averageCost()), income);
     }
 
+    // ---- get_all_portfolios (overall chat) -----------------------------------------------------------------
+
+    /**
+     * @param combinedCurrency the base currency most portfolios use (ties: the first portfolio by name)
+     * @param stockExposure    each stock's share of all portfolios together, the same stock summed across portfolios
+     * @param currencyExposure each currency's share of all holdings together
+     */
+    record AllPortfoliosReport(List<PortfolioReport> portfolios, String combinedCurrency,
+                               AdvisorCalculator.Combined combined, List<AdvisorCalculator.Exposure> stockExposure,
+                               List<AdvisorCalculator.Exposure> currencyExposure, List<String> notes) {
+    }
+
+    AllPortfoliosReport allPortfolios(List<InvestmentAdvisor.PortfolioContext> contexts, LocalDate today) {
+        if (contexts.isEmpty()) {
+            throw new ToolException("The user has no portfolios yet.");
+        }
+        var reports = contexts.stream().map(c -> portfolio(c.portfolioId(), c.goals(), today)).toList();
+        String currency = mostCommonBaseCurrency(contexts);
+        var notes = new ArrayList<String>();
+        var totals = new ArrayList<AdvisorCalculator.PortfolioTotals>();
+        var stocks = new ArrayList<java.util.Map.Entry<String, BigDecimal>>();
+        var currencies = new ArrayList<java.util.Map.Entry<String, BigDecimal>>();
+        for (var r : reports) {
+            var s = r.portfolio();
+            BigDecimal rate;
+            try {
+                rate = marketData.exchangeRate(s.baseCurrency(), currency);
+            } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+                notes.add("Portfolio \"" + s.name() + "\" is left out of the combined totals: no exchange rate from "
+                        + s.baseCurrency() + " to " + currency + ".");
+                continue;
+            }
+            totals.add(new AdvisorCalculator.PortfolioTotals(s.holdingsValue(), s.loan(),
+                    r.estimatedAnnualDividendIncome(), rate));
+            for (var p : s.positions()) {
+                if (p.marketValueInBase() != null) {
+                    BigDecimal v = p.marketValueInBase().multiply(rate);
+                    stocks.add(java.util.Map.entry(p.symbol(), v));
+                    currencies.add(java.util.Map.entry(p.currency(), v));
+                }
+            }
+        }
+        notes.add("Combined amounts are in " + currency + ". Dividend income is gross, from the last 12 months' dividends.");
+        return new AllPortfoliosReport(reports, currency, AdvisorCalculator.combine(currency, totals),
+                AdvisorCalculator.exposure(stocks), AdvisorCalculator.exposure(currencies), List.copyOf(notes));
+    }
+
+    private static String mostCommonBaseCurrency(List<InvestmentAdvisor.PortfolioContext> contexts) {
+        var counts = new java.util.LinkedHashMap<String, Integer>(); // keeps the first-seen order for ties
+        contexts.forEach(c -> counts.merge(c.baseCurrency(), 1, Integer::sum));
+        String best = null;
+        for (var e : counts.entrySet()) {
+            if (best == null || e.getValue() > counts.get(best)) {
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
     // ---- get_stock_info -----------------------------------------------------------------------------------
 
     record StockInfo(String symbol, String name, String exchange, BigDecimal price, String currency, Instant priceTime,

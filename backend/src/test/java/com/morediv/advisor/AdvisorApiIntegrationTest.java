@@ -119,9 +119,10 @@ class AdvisorApiIntegrationTest {
         verify(advisor, org.mockito.Mockito.times(2)).reply(captor.capture());
         var second = captor.getAllValues().get(1);
         assertThat(second.question()).isEqualTo("And what to buy?");
-        assertThat(second.portfolioName()).isEqualTo("Main");
-        assertThat(second.baseCurrency()).isEqualTo("EUR");
-        assertThat(second.goals().objective()).isEqualTo("1000 EUR per month in dividends");
+        assertThat(second.overall()).isFalse();
+        assertThat(second.single().name()).isEqualTo("Main");
+        assertThat(second.single().baseCurrency()).isEqualTo("EUR");
+        assertThat(second.single().goals().objective()).isEqualTo("1000 EUR per month in dividends");
         assertThat(second.history()).containsExactly(
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.USER, "How is my portfolio?"),
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.ASSISTANT, "First answer"));
@@ -198,6 +199,64 @@ class AdvisorApiIntegrationTest {
         assertThat(info.dividendYieldPercent()).isEqualTo("1.68");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> tools.stockInfo("nope", TODAY))
                 .isInstanceOf(ToolException.class).hasMessageContaining("search_stocks");
+    }
+
+    @Test
+    void overallChatSeesAllPortfoliosAndKeepsItsOwnHistory() {
+        send("PUT", base + "/advisor/goals", goals());
+        var us = send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD", "marginEnabled", false));
+        given(advisor.reply(any())).willReturn("Portfolio answer", "Overall answer");
+        sendList(base + "/advisor/messages", Map.of("content", "About Main"));
+
+        var saved = sendList("/api/advisor/messages", Map.of("content", "Compare both"));
+
+        assertThat(saved).extracting(m -> m.get("content")).containsExactly("Compare both", "Overall answer");
+        var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
+        verify(advisor, org.mockito.Mockito.times(2)).reply(captor.capture());
+        var overall = captor.getAllValues().get(1);
+        assertThat(overall.overall()).isTrue();
+        assertThat(overall.history()).isEmpty(); // the portfolio chat is separate
+        assertThat(overall.portfolios()).extracting(InvestmentAdvisor.PortfolioContext::name).containsExactly("Main", "US");
+        assertThat(overall.portfolios().get(0).goals()).isNotNull();
+        assertThat(overall.portfolios().get(1).goals()).isNull();
+
+        var overview = get("/api/advisor");
+        assertThat((List<?>) overview.get("portfolios")).hasSize(2);
+        assertThat((List<?>) overview.get("messages")).hasSize(2);
+        assertThat((List<?>) get(base + "/advisor").get("messages")).hasSize(2);
+
+        client.delete().uri("/api/advisor/messages").exchange().expectStatus().isNoContent();
+        assertThat((List<?>) get("/api/advisor").get("messages")).isEmpty();
+        assertThat((List<?>) get(base + "/advisor").get("messages")).hasSize(2); // portfolio chat kept
+        assertThat(us).containsKey("id");
+    }
+
+    @Test
+    void allPortfoliosToolCombinesInTheMostCommonCurrency() {
+        holding("KO", "USD", "100", "60");                               // Main (EUR): 6300 EUR
+        var us = send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD"));
+        long usId = ((Number) us.get("id")).longValue();
+        send("POST", "/api/portfolios/" + usId + "/holdings", Map.of("symbol", "KO", "currency", "USD",
+                "initialBuy", Map.of("tradeDate", "2025-01-10", "quantity", "10", "price", "60", "fee", "0")));
+        var eurMain = send("POST", "/api/portfolios", Map.of("name", "Another EUR", "baseCurrency", "EUR"));
+        given(marketData.exchangeRate("USD", "USD")).willReturn(BigDecimal.ONE);
+        given(marketData.quote("KO")).willReturn(quote("KO", "70", "USD"));
+        given(marketData.dividends(anyString(), any())).willReturn(koDividends());
+
+        var report = tools.allPortfolios(List.of(
+                new InvestmentAdvisor.PortfolioContext(portfolioId, "Main", "EUR", goal()),
+                new InvestmentAdvisor.PortfolioContext(((Number) eurMain.get("id")).longValue(), "Another EUR", "EUR", null),
+                new InvestmentAdvisor.PortfolioContext(usId, "US", "USD", null)), TODAY);
+
+        // EUR is used by 2 of 3 portfolios. US: 10 x 70 USD = 700 USD = 630 EUR. Total 6930 EUR.
+        assertThat(report.combinedCurrency()).isEqualTo("EUR");
+        assertThat(report.combined().holdingsValue()).isEqualTo("6930.00");
+        assertThat(report.combined().estimatedAnnualDividendIncome()).isEqualTo("207.90"); // 189 + 21 x 0.9
+        assertThat(report.stockExposure()).singleElement()
+                .satisfies(e -> assertThat(e.key()).isEqualTo("KO"))
+                .satisfies(e -> assertThat(e.value()).isEqualTo("6930.00"))
+                .satisfies(e -> assertThat(e.weightPercent()).isEqualTo("100.00"));
+        assertThat(report.portfolios()).hasSize(3);
     }
 
     private static List<DividendEvent> koDividends() {

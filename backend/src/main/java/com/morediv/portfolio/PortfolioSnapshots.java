@@ -36,6 +36,15 @@ public class PortfolioSnapshots {
         this.marketData = marketData;
     }
 
+    /** A portfolio of the current user, without prices. */
+    public record PortfolioRef(long id, String name, String baseCurrency) {
+    }
+
+    /** The current user's portfolios, sorted by name. */
+    public List<PortfolioRef> list() {
+        return portfolios.list().stream().map(p -> new PortfolioRef(p.id(), p.name(), p.baseCurrency())).toList();
+    }
+
     /** 404 unless the portfolio exists and belongs to the current user. */
     public void requireOwned(long portfolioId) {
         portfolios.requireOwned(portfolioId);

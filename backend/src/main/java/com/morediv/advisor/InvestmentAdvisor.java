@@ -17,10 +17,21 @@ interface InvestmentAdvisor {
     record Turn(AdvisorMessage.Role role, String content) {
     }
 
+    /** A portfolio the conversation is about, with its goals (null if not set). */
+    record PortfolioContext(long portfolioId, String name, String baseCurrency, GoalResponse goals) {
+    }
+
     /**
-     * @param history earlier messages, oldest first, starting with a USER message and alternating
+     * @param portfolios the one portfolio of a portfolio chat, or all of the user's portfolios when {@code overall}
+     * @param overall    the chat on the portfolios page, about all portfolios together
+     * @param history    earlier messages, oldest first, starting with a USER message and alternating
      */
-    record Conversation(long portfolioId, String portfolioName, String baseCurrency, GoalResponse goals,
-                        List<Turn> history, String question, LocalDate today) {
+    record Conversation(List<PortfolioContext> portfolios, boolean overall, List<Turn> history, String question,
+                        LocalDate today) {
+
+        /** The portfolio of a portfolio chat. */
+        PortfolioContext single() {
+            return portfolios.getFirst();
+        }
     }
 }

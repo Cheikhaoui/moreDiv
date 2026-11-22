@@ -45,27 +45,26 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     /** Tool round trips per question; a normal answer needs 1 to 4. Stops a runaway loop from spending money. */
     static final int MAX_TOOL_ROUNDS = 8;
 
-    static final BetaTool GET_PORTFOLIO = BetaTool.builder()
-            .name(ToolInputs.GET_PORTFOLIO)
-            .description(ToolInputs.GET_PORTFOLIO_DESCRIPTION)
-            .inputSchema(BetaTool.InputSchema.builder().properties(BetaTool.InputSchema.Properties.builder().build()).build())
-            .build();
+    static final BetaTool GET_PORTFOLIO = noInputTool(ToolInputs.GET_PORTFOLIO, ToolInputs.GET_PORTFOLIO_DESCRIPTION);
+    static final BetaTool GET_ALL_PORTFOLIOS = noInputTool(ToolInputs.GET_ALL_PORTFOLIOS, ToolInputs.GET_ALL_PORTFOLIOS_DESCRIPTION);
 
-    /** Tools with input, schemas derived from the records (strict). */
-    static final List<Class<?>> TOOLS = List.of(
+    /** Tools with input, schemas derived from the records. Purchase simulation needs a portfolio id when overall. */
+    static final List<Class<?>> PORTFOLIO_TOOLS = List.of(
             ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchase.class);
+    static final List<Class<?>> OVERALL_TOOLS = List.of(
+            ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchaseInPortfolio.class);
 
     static final String SYSTEM_PROMPT = """
-            You are the investment assistant inside moreDiv, a personal app for tracking a dividend stock
-            portfolio (often with a margin loan at Interactive Brokers). You help the user reach the goals
-            below: what to buy next, how the portfolio is doing, diversification, dividend income and margin risk.
+            You are the investment assistant inside moreDiv, a personal app for tracking dividend stock
+            portfolios (often with a margin loan at Interactive Brokers). You help the user reach the goals
+            below: what to buy next, how the portfolios are doing, diversification, dividend income and margin risk.
 
             Numbers:
             - Never calculate. Every number you write (values, prices, yields, income, percentages, share counts,
               loan-to-value, interest) must come from a tool result, copied as given. Comparing two numbers
               ("higher", "lower") is fine. If a figure you need is not in a tool result, say you don't have it
               instead of estimating it. Use simulate_purchase for anything about buying an amount.
-            - The data is live: call get_portfolio for any question about the portfolio, even if it was
+            - The data is live: call the portfolio tool for any question about the portfolio(s), even if it was
               discussed earlier in the chat.
 
             Stock ideas:
@@ -80,10 +79,23 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
 
             Style:
             - Answer in the user's language. Be concise and concrete; use short Markdown lists or a small table
-              to compare stocks.
+              to compare stocks or portfolios.
             - When you suggest specific buys, add one short line that this is not personal financial advice from
               a licensed adviser and the decision is theirs. Don't repeat it in every message.
             - Dividends are gross: withholding tax is not modelled. Fees are not included in simulations.
+            """;
+
+    static final String PORTFOLIO_SCOPE = """
+
+            This chat is about one portfolio: use get_portfolio.
+            """;
+
+    static final String OVERALL_SCOPE = """
+
+            This chat is about all of the user's portfolios together: use get_all_portfolios. Analyse each
+            portfolio against its own goals and the portfolios as a whole: combined value, loan and income,
+            overlap (the same stock in several portfolios), concentration and currency exposure. When suggesting
+            a buy, say in which portfolio and why (goals, margin room, currency), and simulate it there.
             """;
 
     private final String apiKey;
@@ -142,14 +154,14 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         var builder = MessageCreateParams.builder()
                 .model(MODEL)
                 .maxTokens(16_000L)
-                .system(SYSTEM_PROMPT + "\n" + context(c))
+                .system(SYSTEM_PROMPT + (c.overall() ? OVERALL_SCOPE : PORTFOLIO_SCOPE) + "\n" + context(c))
                 .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
                 .fallbacksDefault()
                 .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MEDIUM).build())
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
-        builder.addTool(GET_PORTFOLIO);
-        TOOLS.forEach(builder::addTool);
+        builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
+        (c.overall() ? OVERALL_TOOLS : PORTFOLIO_TOOLS).forEach(builder::addTool);
         for (var turn : c.history()) {
             if (turn.role() == AdvisorMessage.Role.USER) {
                 builder.addUserMessage(turn.content());
@@ -160,36 +172,54 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         return builder.addUserMessage(c.question());
     }
 
-    /** The goals and date, appended to the system prompt. Stable within a conversation, so it stays cached. */
+    /** The date and each portfolio's goals, appended to the system prompt. Stable, so it stays cached. */
     static String context(Conversation c) {
-        var g = c.goals();
-        var sb = new StringBuilder();
-        sb.append("Today is ").append(c.today()).append(". Portfolio: \"").append(c.portfolioName())
-                .append("\", base currency ").append(c.baseCurrency()).append(".\n\n<goals>\n");
-        if (g == null) {
-            sb.append("The user has not set goals yet.\n");
-        } else {
-            sb.append("Objective: ").append(g.objective()).append('\n');
-            line(sb, "Target monthly dividend income", g.targetMonthlyIncome(), c.baseCurrency());
-            if (g.targetDate() != null) {
-                sb.append("Target date: ").append(g.targetDate()).append('\n');
-            }
-            line(sb, "Monthly contribution (new money each month)", g.monthlyContribution(), c.baseCurrency());
-            sb.append("Risk tolerance: ").append(g.riskTolerance()).append('\n');
-            if (g.maxLoanToValuePercent() != null) {
-                sb.append("Maximum loan-to-value: ").append(g.maxLoanToValuePercent().toPlainString()).append(" %\n");
-            }
-            if (g.preferences() != null && !g.preferences().isBlank()) {
-                sb.append("Preferences and exclusions: ").append(g.preferences()).append('\n');
-            }
+        var sb = new StringBuilder("Today is ").append(c.today()).append(".\n");
+        if (c.portfolios().isEmpty()) {
+            sb.append("The user has no portfolios yet.\n");
         }
-        return sb.append("</goals>").toString();
+        for (var p : c.portfolios()) {
+            sb.append("\n<portfolio id=\"").append(p.portfolioId()).append("\" name=\"").append(p.name())
+                    .append("\" baseCurrency=\"").append(p.baseCurrency()).append("\">\n<goals>\n");
+            goals(sb, p.goals(), p.baseCurrency());
+            sb.append("</goals>\n</portfolio>\n");
+        }
+        return sb.toString();
+    }
+
+    private static void goals(StringBuilder sb, GoalResponse g, String currency) {
+        if (g == null) {
+            sb.append("No goals set for this portfolio.\n");
+            return;
+        }
+        sb.append("Objective: ").append(g.objective()).append('\n');
+        line(sb, "Target monthly dividend income", g.targetMonthlyIncome(), currency);
+        if (g.targetDate() != null) {
+            sb.append("Target date: ").append(g.targetDate()).append('\n');
+        }
+        line(sb, "Monthly contribution (new money each month)", g.monthlyContribution(), currency);
+        sb.append("Risk tolerance: ").append(g.riskTolerance()).append('\n');
+        if (g.maxLoanToValuePercent() != null) {
+            sb.append("Maximum loan-to-value: ").append(g.maxLoanToValuePercent().toPlainString()).append(" %\n");
+        }
+        if (g.preferences() != null && !g.preferences().isBlank()) {
+            sb.append("Preferences and exclusions: ").append(g.preferences()).append('\n');
+        }
     }
 
     private static void line(StringBuilder sb, String label, BigDecimal amount, String currency) {
         if (amount != null) {
             sb.append(label).append(": ").append(amount.toPlainString()).append(' ').append(currency).append('\n');
         }
+    }
+
+    private static BetaTool noInputTool(String name, String description) {
+        // The SDK can't derive a schema without properties from a class, so these are declared by hand.
+        return BetaTool.builder()
+                .name(name)
+                .description(description)
+                .inputSchema(BetaTool.InputSchema.builder().properties(BetaTool.InputSchema.Properties.builder().build()).build())
+                .build();
     }
 
     private List<BetaContentBlockParam> runTools(BetaMessage response, Conversation c) {
@@ -204,12 +234,30 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         var result = BetaToolResultBlockParam.builder().toolUseId(use.id());
         try {
             Object output = switch (use.name()) {
-                case ToolInputs.GET_PORTFOLIO -> tools.portfolio(c.portfolioId(), c.goals(), c.today());
+                case ToolInputs.GET_PORTFOLIO -> {
+                    var p = singleOnly(c, use.name());
+                    yield tools.portfolio(p.portfolioId(), p.goals(), c.today());
+                }
+                case ToolInputs.GET_ALL_PORTFOLIOS -> {
+                    if (!c.overall()) {
+                        throw new ToolException("Unknown tool " + use.name() + ".");
+                    }
+                    yield tools.allPortfolios(c.portfolios(), c.today());
+                }
                 case "get_stock_info" -> tools.stockInfo(use.input(ToolInputs.GetStockInfo.class).symbol(), c.today());
                 case "search_stocks" -> tools.search(use.input(ToolInputs.SearchStocks.class).query());
                 case "simulate_purchase" -> {
+                    if (c.overall()) {
+                        var in = use.input(ToolInputs.SimulatePurchaseInPortfolio.class);
+                        // Only a portfolio of this conversation (the user's own), never an arbitrary id.
+                        var p = c.portfolios().stream().filter(x -> x.portfolioId() == in.portfolioId()).findFirst()
+                                .orElseThrow(() -> new ToolException("Unknown portfolioId " + in.portfolioId()
+                                        + ". Use an id from get_all_portfolios."));
+                        yield tools.simulatePurchase(p.portfolioId(), p.goals(), in.symbol(), in.amount(),
+                                in.fundedWithLoan(), c.today());
+                    }
                     var in = use.input(ToolInputs.SimulatePurchase.class);
-                    yield tools.simulatePurchase(c.portfolioId(), c.goals(), in.symbol(), in.amount(),
+                    yield tools.simulatePurchase(c.single().portfolioId(), c.single().goals(), in.symbol(), in.amount(),
                             in.fundedWithLoan(), c.today());
                 }
                 default -> throw new ToolException("Unknown tool " + use.name() + ".");
@@ -221,6 +269,13 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             log.warn("Advisor tool {} failed", use.name(), e);
             return result.content("The tool failed: " + e.getMessage()).isError(true).build();
         }
+    }
+
+    private static InvestmentAdvisor.PortfolioContext singleOnly(Conversation c, String tool) {
+        if (c.overall()) {
+            throw new ToolException("Unknown tool " + tool + ". Use get_all_portfolios.");
+        }
+        return c.single();
     }
 
     private BetaMessage call(MessageCreateParams params) {

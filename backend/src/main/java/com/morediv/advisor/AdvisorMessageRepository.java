@@ -15,4 +15,14 @@ interface AdvisorMessageRepository extends JpaRepository<AdvisorMessage, Long> {
     @Modifying
     @Query("delete from AdvisorMessage m where m.portfolioId = :portfolioId")
     int deleteByPortfolio(long portfolioId);
+
+    // The overall chat (all portfolios): the user's messages without a portfolio.
+
+    List<AdvisorMessage> findByUserIdAndPortfolioIdIsNullOrderByIdAsc(long userId);
+
+    List<AdvisorMessage> findTop20ByUserIdAndPortfolioIdIsNullOrderByIdDesc(long userId);
+
+    @Modifying
+    @Query("delete from AdvisorMessage m where m.userId = :userId and m.portfolioId is null")
+    int deleteOverall(long userId);
 }

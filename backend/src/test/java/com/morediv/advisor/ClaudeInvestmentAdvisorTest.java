@@ -59,7 +59,37 @@ class ClaudeInvestmentAdvisorTest {
         assertThat(ok.isError()).isEmpty();
         assertThat(ok.content().orElseThrow().string()).contains("[]");
         assertThat(failed.isError()).contains(true);
-        assertThat(failed.content().orElseThrow().string()).contains("Unknown symbol NOPE.");
+        assertThat(failed.content().orElseThrow().string().orElseThrow()).contains("Unknown symbol NOPE.");
+    }
+
+    @Test
+    void overallRequestHasAllPortfoliosAndTheirGoals() {
+        var params = ClaudeInvestmentAdvisor.params(overall()).build();
+
+        assertThat(params.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
+                .containsExactly("get_all_portfolios", "get_stock_info", "search_stocks", "simulate_purchase");
+        assertThat(params.tools().orElseThrow().get(3).toString()).contains("portfolioId");
+        String system = params.system().orElseThrow().string().orElseThrow();
+        assertThat(system).contains("all of the user's portfolios")
+                .contains("<portfolio id=\"1\" name=\"Main\" baseCurrency=\"EUR\">")
+                .contains("<portfolio id=\"2\" name=\"US\" baseCurrency=\"USD\">")
+                .contains("No goals set for this portfolio.");
+    }
+
+    @Test
+    void overallSimulationOnlyAcceptsTheUsersPortfolios() {
+        given(tools.simulatePurchase(eq(2L), any(), eq("KO"), eq("500"), eq(false), any())).willReturn(null);
+
+        var ok = advisor.run(use("simulate_purchase",
+                Map.of("portfolioId", 2, "symbol", "KO", "amount", "500", "fundedWithLoan", false)), overall());
+        var foreign = advisor.run(use("simulate_purchase",
+                Map.of("portfolioId", 99, "symbol", "KO", "amount", "500", "fundedWithLoan", false)), overall());
+        var wrongTool = advisor.run(use("get_portfolio", Map.of()), overall());
+
+        assertThat(ok.isError()).isEmpty();
+        assertThat(foreign.isError()).contains(true);
+        assertThat(foreign.content().orElseThrow().string().orElseThrow()).contains("Unknown portfolioId 99");
+        assertThat(wrongTool.isError()).contains(true);
     }
 
     @Test
@@ -71,8 +101,15 @@ class ClaudeInvestmentAdvisorTest {
     }
 
     private static InvestmentAdvisor.Conversation conversation(List<InvestmentAdvisor.Turn> history) {
-        return new InvestmentAdvisor.Conversation(1, "Main", "EUR", GOALS, history, "What should I buy?",
-                LocalDate.of(2026, 11, 22));
+        return new InvestmentAdvisor.Conversation(List.of(new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", GOALS)),
+                false, history, "What should I buy?", LocalDate.of(2026, 11, 22));
+    }
+
+    private static InvestmentAdvisor.Conversation overall() {
+        return new InvestmentAdvisor.Conversation(List.of(
+                new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", GOALS),
+                new InvestmentAdvisor.PortfolioContext(2, "US", "USD", null)),
+                true, List.of(), "Compare my portfolios", LocalDate.of(2026, 11, 22));
     }
 
     private static BetaToolUseBlock use(String name, Map<String, Object> input) {
