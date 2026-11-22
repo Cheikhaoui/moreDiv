@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router'
 import { Section } from '@/components/common/Section'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { AddHoldingDialog } from './AddHoldingDialog'
 import { usePortfolio } from './api'
 import { HoldingsList } from './HoldingsList'
@@ -35,24 +36,27 @@ export function PortfolioDetailPage() {
         </Button>
       </div>
 
-      <Section
-        title="Holdings"
-        action={
-          <div className="flex gap-2">
-            <ImportDialog portfolioId={id} />
-            <AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />
-          </div>
-        }
-      >
-        <HoldingsList portfolioId={id} />
-      </Section>
-
-      {/* Rendered only for margin portfolios: `cond && <X />` renders nothing when cond is false. */}
-      {portfolio.marginEnabled && (
-        <Section title="Margin loan" action={<MarginDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
-          <MarginSummary portfolioId={id} />
+      {/* On wide screens the margin loan sits next to the holdings instead of below them. */}
+      <div className={cn('grid items-start gap-6', portfolio.marginEnabled && 'xl:grid-cols-[minmax(0,1fr)_420px]')}>
+        <Section
+          title="Holdings"
+          action={
+            <div className="flex gap-2">
+              <ImportDialog portfolioId={id} />
+              <AddHoldingDialog portfolioId={id} defaultCurrency={portfolio.baseCurrency} />
+            </div>
+          }
+        >
+          <HoldingsList portfolioId={id} />
         </Section>
-      )}
+
+        {/* Rendered only for margin portfolios: `cond && <X />` renders nothing when cond is false. */}
+        {portfolio.marginEnabled && (
+          <Section title="Margin loan" action={<MarginDialog portfolioId={id} baseCurrency={portfolio.baseCurrency} />}>
+            <MarginSummary portfolioId={id} />
+          </Section>
+        )}
+      </div>
     </div>
   )
 }

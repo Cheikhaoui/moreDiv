@@ -12,7 +12,7 @@ export function AppLayout() {
   return (
     <div className="min-h-svh">
       <header className="border-b">
-        <nav className="mx-auto flex max-w-4xl items-center gap-6 px-4 py-3">
+        <nav className="flex w-full items-center gap-6 px-4 py-3 sm:px-6 lg:px-8">
           <Link to="/" aria-label="moreDiv home">
             <Logo />
           </Link>
@@ -30,7 +30,8 @@ export function AppLayout() {
           ))}
         </nav>
       </header>
-      <main className="mx-auto max-w-4xl px-4 py-8">
+      {/* Full width: tables of holdings and imports need the room. Forms keep their own narrow width. */}
+      <main className="w-full px-4 py-8 sm:px-6 lg:px-8">
         <Outlet />
       </main>
     </div>

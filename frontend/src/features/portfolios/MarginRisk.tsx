@@ -27,7 +27,9 @@ export function MarginRisk({ portfolioId }: { portfolioId: number }) {
   const money = (v: string) => formatMoney(v, m.baseCurrency)
 
   return (
-    <div className="flex flex-col gap-4">
+    // @container: the stats below adapt to this box's width, not the window's, because the section
+    // is narrow in the sidebar on wide screens and wide on medium ones.
+    <div className="@container flex flex-col gap-4">
       <div>
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-sm text-muted-foreground">Loan-to-value</span>
@@ -42,7 +44,7 @@ export function MarginRisk({ portfolioId }: { portfolioId: number }) {
         </p>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm @xl:grid-cols-4">
         <Stat label="Portfolio value">{money(m.portfolioValue)}</Stat>
         <Stat label="Loan">{money(m.loan)}</Stat>
         <Stat label="Your equity">{money(m.equity)}</Stat>
