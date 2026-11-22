@@ -5,6 +5,7 @@ import static java.util.stream.Collectors.mapping;
 import static java.util.stream.Collectors.toList;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,15 @@ class HoldingService {
         return holdings.findByPortfolioIdOrderBySymbolAsc(portfolioId).stream()
                 .map(h -> HoldingResponse.from(h, LedgerCalculator.position(tradesByHolding.getOrDefault(h.getId(), List.of()))))
                 .toList();
+    }
+
+    /** Each holding's buys and sells, for calculations that replay them (e.g. dividends). */
+    @Transactional(readOnly = true)
+    Map<Long, List<LedgerCalculator.Trade>> tradesByHolding(long portfolioId) {
+        portfolios.requireOwned(portfolioId);
+        return transactions.findByPortfolioIdOrderByTradeDateDescIdDesc(portfolioId).stream()
+                .filter(t -> t.getType().isTrade())
+                .collect(groupingBy(PortfolioTransaction::getHoldingId, mapping(PortfolioTransaction::toTrade, toList())));
     }
 
     HoldingResponse create(long portfolioId, HoldingRequest request) {

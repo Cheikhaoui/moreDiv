@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
 import com.morediv.TestcontainersConfiguration;
+import com.morediv.marketdata.DividendEvent;
 import com.morediv.marketdata.MarketDataProvider;
 import com.morediv.marketdata.MarketDataUnavailableException;
 import com.morediv.marketdata.Quote;
 import com.morediv.marketdata.UnknownSymbolException;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -80,6 +82,32 @@ class ValuationApiIntegrationTest {
         assertThat((String) bySymbol.get("ASML").get("message")).contains("ASML.AS");
         assertThat(bySymbol.get("GONE")).containsEntry("status", "UNKNOWN_SYMBOL");
         assertThat(bySymbol.get("BUSY")).containsEntry("status", "UNAVAILABLE");
+    }
+
+    @Test
+    void addsDividendsReceivedSinceTheFirstBuy() {
+        long ko = holding("KO", "USD", "10", "60", "1");                    // bought 2026-01-10, cost 601
+        post(base + "/transactions", Map.of("type", "BUY", "holdingId", ko, "tradeDate", "2026-05-01",
+                "quantity", "10", "price", "70"));                          // cost now 1301
+        holding("ULVR.L", "GBP", "10", "40", "0");
+        given(marketData.quote("KO")).willReturn(quote("KO", "96.99", "USD"));
+        given(marketData.quote("ULVR.L")).willReturn(quote("ULVR.L", "4512", "GBp"));
+        given(marketData.dividends("KO", LocalDate.parse("2026-01-10"))).willReturn(List.of(
+                new DividendEvent(LocalDate.parse("2026-03-13"), new BigDecimal("0.53"), "USD"),   // 10 shares
+                new DividendEvent(LocalDate.parse("2026-06-12"), new BigDecimal("0.53"), "USD"))); // 20 shares
+        given(marketData.dividends("ULVR.L", LocalDate.parse("2026-01-10"))).willReturn(List.of(
+                new DividendEvent(LocalDate.parse("2026-02-19"), new BigDecimal("37.06"), "GBp"))); // pence
+
+        var bySymbol = valuationsBySymbol();
+
+        assertThat(bySymbol.get("KO"))
+                .containsEntry("marketValue", "1939.8000")
+                .containsEntry("dividendsReceived", "15.9000")        // 5.30 + 10.60
+                .containsEntry("valuePlusDividends", "1955.7000")
+                .containsEntry("totalReturn", "654.7000")             // 638.80 unrealized + 15.90
+                .containsEntry("totalReturnPercent", "50.32");
+        assertThat((List<?>) bySymbol.get("KO").get("dividends")).hasSize(2);
+        assertThat(bySymbol.get("ULVR.L")).containsEntry("dividendsReceived", "3.7060"); // 10 x 37.06p
     }
 
     @Test
