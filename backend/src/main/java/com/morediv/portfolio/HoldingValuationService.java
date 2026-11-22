@@ -1,0 +1,69 @@
+package com.morediv.portfolio;
+
+import com.morediv.marketdata.MarketDataProvider;
+import com.morediv.marketdata.MarketDataUnavailableException;
+import com.morediv.marketdata.Quote;
+import com.morediv.marketdata.UnknownSymbolException;
+import com.morediv.portfolio.HoldingValuationResponse.Status;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import org.springframework.stereotype.Service;
+
+/**
+ * Values open holdings at the current market price. Deliberately not @Transactional: positions are read
+ * first (short DB transaction inside HoldingService), then prices are fetched without holding a DB connection.
+ */
+@Service
+class HoldingValuationService {
+
+    private final HoldingService holdings;
+    private final MarketDataProvider marketData;
+
+    HoldingValuationService(HoldingService holdings, MarketDataProvider marketData) {
+        this.holdings = holdings;
+        this.marketData = marketData;
+    }
+
+    List<HoldingValuationResponse> valuations(long portfolioId) {
+        var open = holdings.list(portfolioId).stream()
+                .filter(h -> h.quantity().signum() > 0)
+                .toList();
+
+        // One virtual thread per holding: the quote calls wait on the network in parallel, so a portfolio
+        // of 20 holdings takes about as long as its slowest quote, not the sum of all of them.
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var futures = open.stream()
+                    .map(h -> CompletableFuture.supplyAsync(() -> value(h), executor))
+                    .toList();
+            return futures.stream().map(CompletableFuture::join).toList();
+        }
+    }
+
+    private HoldingValuationResponse value(HoldingResponse h) {
+        Quote quote;
+        try {
+            quote = marketData.quote(h.symbol());
+        } catch (UnknownSymbolException e) {
+            return HoldingValuationResponse.failed(h.id(), Status.UNKNOWN_SYMBOL,
+                    "No price found for " + h.symbol() + ". Check the symbol.");
+        } catch (MarketDataUnavailableException e) {
+            return HoldingValuationResponse.failed(h.id(), Status.UNAVAILABLE, "Price temporarily unavailable.");
+        }
+
+        BigDecimal price = quote.price();
+        String currency = quote.currency();
+        if ("GBp".equals(currency)) { // London listings quote in pence
+            price = price.movePointLeft(2);
+            currency = "GBP";
+        }
+        if (currency == null || !currency.equalsIgnoreCase(h.currency())) {
+            return HoldingValuationResponse.failed(h.id(), Status.CURRENCY_MISMATCH,
+                    "%s is priced in %s but the holding is in %s. Check the symbol (e.g. ASML.AS for Amsterdam)."
+                            .formatted(h.symbol(), currency, h.currency()));
+        }
+        return HoldingValuationResponse.ok(h.id(), price, quote.marketTime(),
+                ValuationCalculator.value(h.quantity(), h.costBasis(), price));
+    }
+}

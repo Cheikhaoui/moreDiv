@@ -17,9 +17,18 @@ import org.springframework.web.bind.annotation.RestController;
 class HoldingController {
 
     private final HoldingService service;
+    private final HoldingValuationService valuationService;
 
-    HoldingController(HoldingService service) {
+    HoldingController(HoldingService service, HoldingValuationService valuationService) {
         this.service = service;
+        this.valuationService = valuationService;
+    }
+
+    /** Current price, market value and unrealized gain of each open holding. Separate from the list so the
+     *  page can show holdings at once and fill in prices when they arrive. */
+    @GetMapping("/valuations")
+    List<HoldingValuationResponse> valuations(@PathVariable long portfolioId) {
+        return valuationService.valuations(portfolioId);
     }
 
     @GetMapping
