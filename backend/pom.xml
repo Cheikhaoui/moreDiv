@@ -8,11 +8,11 @@
 		<version>4.1.2</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
-	<groupId>com.rijk</groupId>
+	<groupId>com.morediv</groupId>
 	<artifactId>backend</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>rijk</name>
-	<description>Rijk portfolio and dividend tracker</description>
+	<name>morediv</name>
+	<description>moreDiv portfolio and dividend tracker</description>
 	<url/>
 	<licenses>
 		<license/>
