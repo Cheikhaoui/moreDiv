@@ -10,7 +10,7 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - **Database:** PostgreSQL 18 + Flyway migrations (Hibernate `ddl-auto=validate`; Flyway owns the schema)
 - **Auth (later):** Spring Security + JWT
 - **AI:** Claude via the official Anthropic Java SDK (`com.anthropic:anthropic-java`), model `claude-opus-5-5`.
-  Key only from the `ANTHROPIC_API_KEY` env var. Used today to read imported statements (`statement` feature);
+  Key from the `ANTHROPIC_API_KEY` env var or `backend/.env` (git-ignored; template in `backend/.env.example`). Used today to read imported statements (`statement` feature);
   the advisor (later) will use tool calling the same way
 - **API docs:** springdoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`)
 - **Frontend:** React 19 + TypeScript + Vite, TanStack Query, Tailwind v4 + shadcn/ui, Recharts (later)
@@ -48,7 +48,7 @@ docker compose up -d            # start Postgres (rijk/rijk, db "rijk"; old name
 docker compose down             # stop (add -v to wipe data)
 
 # Backend (run from backend/; needs JDK 25: export JAVA_HOME=$(/usr/libexec/java_home -v 25))
-./mvnw spring-boot:run          # run against docker-compose Postgres (export ANTHROPIC_API_KEY=... for Import)
+./mvnw spring-boot:run          # run against docker-compose Postgres (put ANTHROPIC_API_KEY in backend/.env for Import)
 ./mvnw test                     # unit + integration tests (Testcontainers, needs Docker)
 ./mvnw spring-boot:test-run     # run app with a throwaway Testcontainers Postgres (TestMoreDivApplication)
 
