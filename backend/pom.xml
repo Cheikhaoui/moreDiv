@@ -29,6 +29,8 @@
 	<properties>
 		<java.version>25</java.version>
 		<springdoc.version>3.2.0</springdoc.version>
+		<anthropic.version>3.12.0</anthropic.version>
+		<poi.version>6.0.0</poi.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -55,6 +57,18 @@
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
 			<version>${springdoc.version}</version>
+		</dependency>
+		<!-- Claude API (official SDK): reads uploaded statements into structured trades -->
+		<dependency>
+			<groupId>com.anthropic</groupId>
+			<artifactId>anthropic-java</artifactId>
+			<version>${anthropic.version}</version>
+		</dependency>
+		<!-- Reads Excel files (.xlsx/.xls) into text before they are sent to Claude -->
+		<dependency>
+			<groupId>org.apache.poi</groupId>
+			<artifactId>poi-ooxml</artifactId>
+			<version>${poi.version}</version>
 		</dependency>
 		<dependency>
 			<groupId>org.flywaydb</groupId>
