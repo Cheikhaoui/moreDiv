@@ -77,6 +77,14 @@ class LedgerCalculatorTest {
         }
 
         @Test
+        void wholeQuantitiesStayPlainNotScientific() {
+            var p = LedgerCalculator.position(List.of(buy("2026-01-10", "10.00000000", "60", "0")));
+
+            // stripTrailingZeros() alone would give 1E+1, which toString() prints as "1E+1".
+            assertThat(p.quantity().toString()).isEqualTo("10");
+        }
+
+        @Test
         void supportsFractionalShares() {
             var p = LedgerCalculator.position(List.of(buy("2026-01-10", "0.12345678", "100", "0")));
 

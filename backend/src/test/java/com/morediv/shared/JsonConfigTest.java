@@ -23,6 +23,7 @@ class JsonConfigTest {
     @Test
     void writesBigDecimalAsStringAndReadsBothForms() {
         assertThat(mapper.writeValueAsString(new Money(new BigDecimal("606.2500")))).isEqualTo("{\"amount\":\"606.2500\"}");
+        assertThat(mapper.writeValueAsString(new Money(new BigDecimal("1E+1")))).isEqualTo("{\"amount\":\"10\"}");
         assertThat(mapper.readValue("{\"amount\":\"0.12345678\"}", Money.class).amount()).isEqualByComparingTo("0.12345678");
         assertThat(mapper.readValue("{\"amount\":12.5}", Money.class).amount()).isEqualByComparingTo("12.5");
     }

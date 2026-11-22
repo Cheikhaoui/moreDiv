@@ -98,7 +98,7 @@ final class LedgerCalculator {
             return new Position(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, money(realized));
         }
         BigDecimal averageCost = cost.divide(quantity, 8, ROUNDING);
-        return new Position(quantity.stripTrailingZeros(), money(cost), averageCost, money(realized));
+        return new Position(plain(quantity), money(cost), averageCost, money(realized));
     }
 
     /**
@@ -126,6 +126,15 @@ final class LedgerCalculator {
         }
         balances.replaceAll((currency, balance) -> money(balance));
         return balances;
+    }
+
+    /**
+     * Drops trailing zeros without switching to scientific notation:
+     * {@code 10.00000000 -> 10}, never {@code 1E+1} (which is what stripTrailingZeros alone gives).
+     */
+    static BigDecimal plain(BigDecimal value) {
+        BigDecimal stripped = value.stripTrailingZeros();
+        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
     }
 
     static BigDecimal money(BigDecimal value) {
