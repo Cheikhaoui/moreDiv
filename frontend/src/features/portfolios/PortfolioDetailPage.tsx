@@ -3,7 +3,8 @@ import { Section } from '@/components/common/Section'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { AdvisorPanel } from '@/features/advisor/AdvisorPanel'
+import { PortfolioAssistant } from '@/features/advisor/Assistants'
+import { GoalsSection } from '@/features/advisor/GoalsSection'
 import { AddHoldingDialog } from './AddHoldingDialog'
 import { usePortfolio } from './api'
 import { HoldingsList } from './HoldingsList'
@@ -59,7 +60,9 @@ export function PortfolioDetailPage() {
         )}
       </div>
 
-      <AdvisorPanel portfolioId={id} baseCurrency={portfolio.baseCurrency} />
+      <GoalsSection portfolioId={id} baseCurrency={portfolio.baseCurrency} />
+      {/* Floats in the bottom-right corner; `key` gives each portfolio its own chat window state. */}
+      <PortfolioAssistant key={id} portfolioId={id} />
     </div>
   )
 }

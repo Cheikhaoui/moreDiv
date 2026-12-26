@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { decimal, text } from '@/lib/form'
-import { useSaveGoals, type Goals, type RiskTolerance } from './advisorApi'
+import { useSaveGoal, type Goal, type RiskTolerance } from './advisorApi'
 
 const RISK: { value: RiskTolerance; label: string }[] = [
   { value: 'LOW', label: 'Low: protect capital, steady income' },
@@ -14,24 +14,24 @@ const RISK: { value: RiskTolerance; label: string }[] = [
   { value: 'HIGH', label: 'High: large swings are fine' },
 ]
 
-/** Create or edit the goals. The assistant reads them before every answer. */
-export function GoalsForm({ portfolioId, baseCurrency, goals, onSaved }: {
+/** Add a goal (goal = null) or edit one. The assistant reads all goals before every answer. */
+export function GoalsForm({ portfolioId, baseCurrency, goal, onSaved }: {
   portfolioId: number
   baseCurrency: string
-  goals: Goals | null
+  goal: Goal | null
   onSaved?: () => void
 }) {
   // Lazy initial state: the function runs once, when the form mounts (like ngOnInit filling a form).
   const [form, setForm] = useState(() => ({
-    objective: goals?.objective ?? '',
-    targetMonthlyIncome: goals?.targetMonthlyIncome ? String(Number(goals.targetMonthlyIncome)) : '',
-    targetDate: goals?.targetDate ?? '',
-    monthlyContribution: goals?.monthlyContribution ? String(Number(goals.monthlyContribution)) : '',
-    riskTolerance: goals?.riskTolerance ?? ('MEDIUM' as RiskTolerance),
-    maxLoanToValuePercent: goals?.maxLoanToValuePercent ? String(Number(goals.maxLoanToValuePercent)) : '',
-    preferences: goals?.preferences ?? '',
+    objective: goal?.objective ?? '',
+    targetMonthlyIncome: goal?.targetMonthlyIncome ? String(Number(goal.targetMonthlyIncome)) : '',
+    targetDate: goal?.targetDate ?? '',
+    monthlyContribution: goal?.monthlyContribution ? String(Number(goal.monthlyContribution)) : '',
+    riskTolerance: goal?.riskTolerance ?? ('MEDIUM' as RiskTolerance),
+    maxLoanToValuePercent: goal?.maxLoanToValuePercent ? String(Number(goal.maxLoanToValuePercent)) : '',
+    preferences: goal?.preferences ?? '',
   }))
-  const save = useSaveGoals(portfolioId)
+  const save = useSaveGoal(portfolioId)
   const errors = fieldErrorsOf(save.error)
   const generalError = generalErrorOf(save.error)
 
@@ -42,7 +42,7 @@ export function GoalsForm({ portfolioId, baseCurrency, goals, onSaved }: {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     save.mutate(
-      {
+      { id: goal?.id, input: {
         objective: form.objective.trim(),
         targetMonthlyIncome: decimal(form.targetMonthlyIncome),
         targetDate: text(form.targetDate),
@@ -50,7 +50,7 @@ export function GoalsForm({ portfolioId, baseCurrency, goals, onSaved }: {
         riskTolerance: form.riskTolerance,
         maxLoanToValuePercent: decimal(form.maxLoanToValuePercent),
         preferences: text(form.preferences),
-      },
+      } },
       { onSuccess: () => onSaved?.() },
     )
   }
@@ -96,7 +96,7 @@ export function GoalsForm({ portfolioId, baseCurrency, goals, onSaved }: {
       </Field>
       {generalError && <p className="text-sm text-destructive">{generalError}</p>}
       <div className="flex justify-end">
-        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save goals'}</Button>
+        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : goal ? 'Save goal' : 'Add goal'}</Button>
       </div>
     </form>
   )

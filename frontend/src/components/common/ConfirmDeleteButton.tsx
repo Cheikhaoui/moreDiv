@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,11 +17,13 @@ type Props = {
   description: string
   /** Runs the delete; resolve to close the dialog, reject to show the error. Pass a `mutateAsync` call. */
   onConfirm: () => Promise<unknown>
+  /** What opens the dialog; a small red "Delete" button by default. */
+  trigger?: ReactNode
 }
 
 // A Delete button with a confirmation dialog. The dialog stays open while the request runs
 // and shows the server's message if it fails (e.g. "would break a later sell").
-export function ConfirmDeleteButton({ title, description, onConfirm }: Props) {
+export function ConfirmDeleteButton({ title, description, onConfirm, trigger }: Props) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,7 +51,7 @@ export function ConfirmDeleteButton({ title, description, onConfirm }: Props) {
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm" className="text-destructive">Delete</Button>
+        {trigger ?? <Button variant="ghost" size="sm" className="text-destructive">Delete</Button>}
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
