@@ -26,6 +26,26 @@ export type GoalInput = {
   targetDate?: string
 }
 
+// Mirrors com.morediv.advisor.PortfolioLimits: percent of all portfolios together; null = no limit.
+export type PortfolioLimits = {
+  /** one company's stock */
+  maxStockPercent: string | null
+  /** one ETF or fund */
+  maxFundPercent: string | null
+  /** one high-yield stock */
+  maxHighYieldStockPercent: string | null
+  /** all high-yield holdings together */
+  maxHighYieldPercent: string | null
+  /** never buy a single stock yielding more */
+  maxStockYieldPercent: string | null
+  /** the yield from which a holding counts as high-yield */
+  highYieldFromPercent: string | null
+  /** any one currency other than the main one */
+  maxCurrencyPercent: string | null
+}
+
+export type LimitInput = { [K in keyof PortfolioLimits]?: string }
+
 // Mirrors com.morediv.advisor.ProfileResponse: how the user invests, for every portfolio.
 export type Profile = {
   riskTolerance: RiskTolerance
@@ -34,6 +54,7 @@ export type Profile = {
   /** currency of monthlyContribution */
   currency: string
   preferences: string | null
+  limits: PortfolioLimits
   updatedAt: string
 }
 
@@ -44,6 +65,7 @@ export type ProfileInput = {
   monthlyContribution?: string
   currency: string
   preferences?: string
+  limits?: LimitInput
 }
 
 /** What the goal forms need to know about a portfolio. */
@@ -246,10 +268,14 @@ export type BuyPlanBudget = {
   notes: string[]
 }
 
-// Mirrors com.morediv.advisor.BuyPlanResponse.Buy.
+// Mirrors com.morediv.advisor.BuyPlanResponse.Buy. Weights are of all portfolios together.
 export type PlannedBuy = {
   symbol: string
   name: string
+  /** an ETF or fund, else a single stock */
+  fund: boolean
+  /** counts as high-yield under the profile's limits */
+  highYield: boolean
   shares: string
   price: string
   priceCurrency: string
@@ -257,8 +283,26 @@ export type PlannedBuy = {
   cost: string
   dividendYieldPercent: string | null
   expectedMonthlyDividends: string
+  weightNowPercent: string | null
   weightAfterPercent: string | null
+  /** its weight limit; null = none */
+  limitPercent: string | null
   reason: string
+}
+
+// Mirrors com.morediv.advisor.BuyPlanCalculator.CurrencyShare.
+export type CurrencyShare = { currency: string; nowPercent: string | null; afterPercent: string | null; limitPercent: string | null }
+
+// Mirrors com.morediv.advisor.BuyPlanResponse.AllPortfolios: all portfolios together, before and after the plan.
+export type AllPortfolios = {
+  currency: string
+  yieldNowPercent: string | null
+  yieldAfterPercent: string | null
+  highYieldNowPercent: string | null
+  highYieldAfterPercent: string | null
+  highYieldLimitPercent: string | null
+  currencies: CurrencyShare[]
+  limits: PortfolioLimits
 }
 
 // Mirrors com.morediv.advisor.BuyPlanResponse.GoalImpact.
@@ -286,6 +330,7 @@ export type BuyPlan = {
   extraAnnualInterest: string | null
   addedAnnualDividends: string
   addedMonthlyDividends: string
+  allPortfolios: AllPortfolios
   goals: GoalImpact[]
   /** Markdown */
   explanation: string

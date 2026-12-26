@@ -166,14 +166,20 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
             <TableHead className="text-right">Cost</TableHead>
             <TableHead className="text-right">Yield</TableHead>
             <TableHead className="text-right">+ Income / month</TableHead>
-            <TableHead className="text-right">Weight after</TableHead>
+            <TableHead className="text-right">Weight now<div className="font-normal text-muted-foreground">all portfolios</div></TableHead>
+            <TableHead className="text-right">Weight after<div className="font-normal text-muted-foreground">all portfolios</div></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {p.buys.map((b) => (
             <TableRow key={b.symbol} className="align-top">
               <TableCell className="whitespace-normal">
-                <div className="font-medium">{b.symbol} <span className="font-normal text-muted-foreground">{b.name}</span></div>
+                <div className="font-medium">
+                  {b.symbol} <span className="font-normal text-muted-foreground">{b.name}</span>
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    {b.fund ? 'ETF/fund' : 'stock'}{b.highYield && ' · high-yield'}
+                  </span>
+                </div>
                 <div className="text-xs text-muted-foreground">{b.reason}</div>
               </TableCell>
               <TableCell className="text-right tabular-nums">{formatQuantity(b.shares)}</TableCell>
@@ -184,7 +190,11 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
               <TableCell className="text-right tabular-nums">{formatMoney(b.cost, c)}</TableCell>
               <TableCell className="text-right tabular-nums">{b.dividendYieldPercent ? `${formatNumber(b.dividendYieldPercent)} %` : '—'}</TableCell>
               <TableCell className="text-right tabular-nums">{formatMoney(b.expectedMonthlyDividends, c)}</TableCell>
-              <TableCell className="text-right tabular-nums">{b.weightAfterPercent ? `${formatNumber(b.weightAfterPercent)} %` : '—'}</TableCell>
+              <TableCell className="text-right tabular-nums">{pct(b.weightNowPercent)}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                <span className="font-medium">{pct(b.weightAfterPercent)}</span>
+                {b.limitPercent && <div className="text-xs text-muted-foreground">limit {formatNumber(b.limitPercent)} %</div>}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -194,7 +204,7 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
             <TableCell className="text-right tabular-nums">{formatMoney(p.totalCost, c)}</TableCell>
             <TableCell />
             <TableCell className="text-right tabular-nums">{formatMoney(p.addedMonthlyDividends, c)}</TableCell>
-            <TableCell />
+            <TableCell colSpan={2} />
           </TableRow>
         </TableFooter>
       </Table>
@@ -208,6 +218,8 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
           value={<>{formatNumber(p.budget.loanToValuePercent ?? '0')} % <ArrowRight className="inline size-3" /> {formatNumber(p.loanToValueAfterPercent ?? '0')} %</>}
           sub={p.budget.maxLoanToValuePercent ? `maximum ${formatNumber(p.budget.maxLoanToValuePercent)} %` : undefined} />
       </dl>
+
+      <AllPortfoliosLine all={p.allPortfolios} />
 
       {p.goals.length > 0 && (
         <div className="flex flex-col gap-1 text-sm">
@@ -238,6 +250,36 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
       </div>
     </div>
   )
+}
+
+/** All portfolios together, before → after the whole plan, with the limits that apply. */
+function AllPortfoliosLine({ all }: { all: BuyPlan['allPortfolios'] }) {
+  const items = [
+    { label: 'Dividend yield', now: all.yieldNowPercent, after: all.yieldAfterPercent, limit: null },
+    { label: 'High-yield', now: all.highYieldNowPercent, after: all.highYieldAfterPercent, limit: all.highYieldLimitPercent },
+    // The main currency has no limit; the others do.
+    ...all.currencies
+      .filter((x) => x.currency !== all.currency)
+      .map((x) => ({ label: x.currency, now: x.nowPercent, after: x.afterPercent, limit: x.limitPercent })),
+  ]
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <p className="font-medium">All portfolios together</p>
+      <p className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+        {items.map((i) => (
+          <span key={i.label}>
+            <span className="text-muted-foreground">{i.label} </span>
+            {pct(i.now)} → <span className="font-medium">{pct(i.after)}</span>
+            {i.limit && <span className="text-muted-foreground"> (max {formatNumber(i.limit)} %)</span>}
+          </span>
+        ))}
+      </p>
+    </div>
+  )
+}
+
+function pct(value: string | null) {
+  return value ? `${formatNumber(value)} %` : '—'
 }
 
 function Figure({ label, value, sub }: { label: string; value: ReactNode; sub?: string }) {
