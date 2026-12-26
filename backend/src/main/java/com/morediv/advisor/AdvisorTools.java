@@ -244,25 +244,14 @@ class AdvisorTools {
             throw new ToolException("amount must be positive.");
         }
         String sym = symbol(symbol);
-        Quote q = quote(sym);
-        var price = Price.of(q.price(), q.currency());
         PortfolioSnapshot s = portfolios.snapshot(portfolioId);
         if (s.loan() == null) {
             throw new ToolException("The margin loan could not be converted to " + s.baseCurrency() + " right now.");
         }
-        BigDecimal rate;
-        try {
-            rate = marketData.exchangeRate(price.currency(), s.baseCurrency());
-        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
-            throw new ToolException("No exchange rate from " + price.currency() + " to " + s.baseCurrency() + " right now.");
-        }
+        PricedStock stock = priced(sym, s.baseCurrency(), today);
         var notes = new ArrayList<String>();
-        BigDecimal perShare;
-        try {
-            perShare = AdvisorCalculator.trailingTwelveMonths(dividendsIn(sym, price.currency(), today.minusYears(1)), today);
-        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
-            perShare = BigDecimal.ZERO;
-            notes.add("Dividends could not be loaded; expected dividends are shown as 0.");
+        if (stock.note() != null) {
+            notes.add(stock.note());
         }
         BigDecimal currentValue = s.positions().stream()
                 .filter(p -> p.symbol().equalsIgnoreCase(sym) && p.marketValueInBase() != null)
@@ -276,12 +265,44 @@ class AdvisorTools {
         }
         notes.add("Whole shares only; broker fees and taxes are not included.");
 
-        var result = AdvisorCalculator.purchase(amount, price.amount(), rate, perShare, s.holdingsValue(), currentValue,
-                s.loan(), fundedWithLoan, s.loanAnnualRatePercent());
+        var result = AdvisorCalculator.purchase(amount, stock.price(), stock.rateToBase(),
+                stock.dividendPerShareLast12Months(), s.holdingsValue(), currentValue, s.loan(), fundedWithLoan,
+                s.loanAnnualRatePercent());
         Boolean exceeds = maxLtv == null || result.loanToValueAfterPercent() == null
                 ? null : result.loanToValueAfterPercent().compareTo(maxLtv) > 0;
-        return new PurchaseReport(q.symbol(), q.name(), s.baseCurrency(), amount, price.amount(), price.currency(), rate,
-                fundedWithLoan, result, maxLtv, exceeds, List.copyOf(notes));
+        return new PurchaseReport(stock.symbol(), stock.name(), s.baseCurrency(), amount, stock.price(),
+                stock.currency(), stock.rateToBase(), fundedWithLoan, result, maxLtv, exceeds, List.copyOf(notes));
+    }
+
+    /**
+     * A stock's price and last 12 months' dividends, with the exchange rate to a portfolio's base currency.
+     *
+     * @param price      one share in {@code currency} (London prices in pounds, not pence)
+     * @param rateToBase 1 unit of {@code currency} in the base currency
+     * @param note       set when the dividends could not be loaded; they are 0 then
+     */
+    record PricedStock(String symbol, String name, BigDecimal price, String currency, BigDecimal rateToBase,
+                       BigDecimal dividendPerShareLast12Months, String note) {
+    }
+
+    PricedStock priced(String symbol, String baseCurrency, LocalDate today) {
+        String sym = symbol(symbol);
+        Quote q = quote(sym);
+        var price = Price.of(q.price(), q.currency());
+        BigDecimal rate;
+        try {
+            rate = marketData.exchangeRate(price.currency(), baseCurrency);
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            throw new ToolException("No exchange rate from " + price.currency() + " to " + baseCurrency + " right now.");
+        }
+        try {
+            BigDecimal perShare = AdvisorCalculator.trailingTwelveMonths(
+                    dividendsIn(sym, price.currency(), today.minusYears(1)), today);
+            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, perShare, null);
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, BigDecimal.ZERO,
+                    "Dividends of " + sym + " could not be loaded; expected dividends are shown as 0.");
+        }
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------

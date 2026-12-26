@@ -155,6 +155,29 @@ class ClaudeInvestmentAdvisorTest {
     }
 
     @Test
+    void buyPlanRequestAddsItsInstructionsAndTheSubmitTool() {
+        var params = ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF, true).build();
+
+        assertThat(params.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
+                .containsExactly("get_all_portfolios", "get_stock_info", "search_stocks", "simulate_purchase",
+                        "submit_buy_plan");
+        assertThat(params.tools().orElseThrow().get(4).toString()).contains("buys").contains("amount")
+                .contains("reason").contains("explanation");
+        assertThat(params.system().orElseThrow().string().orElseThrow())
+                .contains("all of the user's portfolios").contains("buy plan for this month").contains("never borrow more");
+        // A chat has no plan tool.
+        assertThat(ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF).build().tools()
+                .orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name()).doesNotContain("submit_buy_plan");
+    }
+
+    @Test
+    void buyPlanWithoutApiKeyFailsBeforeAnyCall() {
+        assertThatThrownBy(() -> advisor.planBuys(overall(), plan -> plan))
+                .isInstanceOf(AdvisorException.class)
+                .hasMessageContaining("ANTHROPIC_API_KEY");
+    }
+
+    @Test
     void withoutApiKeyItFailsBeforeAnyCall() {
         assertThat(advisor.available()).isFalse();
         assertThatThrownBy(() -> advisor.reply(conversation(List.of())))

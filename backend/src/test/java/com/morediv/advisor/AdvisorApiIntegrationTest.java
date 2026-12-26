@@ -328,6 +328,142 @@ class AdvisorApiIntegrationTest {
                 .satisfies(g -> assertThat(g.progressPercent()).isEqualTo("1.73"));
     }
 
+    // ---- Buy plan ----
+
+    @Test
+    void buyPlanBudgetBorrowsUpToTheTargetBelowTheMaximum() {
+        mainWithKoAndLoan();
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "40", "currency", "EUR"));
+
+        var b = send("POST", "/api/advisor/buy-plan/budget", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true));
+
+        // value 6300, loan 2000 (31.75 %), target 40 - 5 = 35 %: (0.35 x 9300 - 2000) / 0.65 = 1930.769
+        assertThat(b).containsEntry("loanToValuePercent", "31.75")
+                .containsEntry("targetLoanToValuePercent", "35.00")
+                .containsEntry("loanRoom", "1930.76")
+                .containsEntry("budget", "4930.76")
+                .containsEntry("loanToValueAtFullBudgetPercent", "35.00");
+        var cashOnly = send("POST", "/api/advisor/buy-plan/budget", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", false));
+        assertThat(cashOnly).containsEntry("loanRoom", "0.00").containsEntry("budget", "3000.00");
+        var atTarget = send("POST", "/api/advisor/buy-plan/budget",
+                Map.of("portfolioId", portfolioId, "cash", "100", "useMargin", true, "targetLoanToValuePercent", "30"));
+        assertThat(atTarget).containsEntry("loanRoom", "0.00");
+        assertThat((List<?>) atTarget.get("notes")).anySatisfy(n -> assertThat((String) n).contains("already at or above"));
+    }
+
+    @Test
+    void buyPlanBudgetRejectsATargetAboveTheMaximumAndBorrowsNothingWithoutMargin() {
+        send("PUT", "/api/advisor/profile", profile()); // max 25 %
+        client.post().uri("/api/advisor/buy-plan/budget").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("portfolioId", portfolioId, "cash", "1000", "useMargin", true, "targetLoanToValuePercent", "30"))
+                .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.errors.targetLoanToValuePercent").exists();
+        client.post().uri("/api/advisor/buy-plan/budget").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("portfolioId", portfolioId, "cash", "0", "useMargin", false))
+                .exchange().expectStatus().isBadRequest();
+        client.post().uri("/api/advisor/buy-plan/budget").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("portfolioId", 999_999, "cash", "1000", "useMargin", false))
+                .exchange().expectStatus().isNotFound();
+
+        var us = send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD", "marginEnabled", false));
+        given(marketData.exchangeRate("USD", "USD")).willReturn(BigDecimal.ONE);
+        var b = send("POST", "/api/advisor/buy-plan/budget", Map.of("portfolioId", us.get("id"), "cash", "1000", "useMargin", true));
+        assertThat(b).containsEntry("loanRoom", "0.00").containsEntry("budget", "1000.00");
+        assertThat((List<?>) b.get("notes")).anySatisfy(n -> assertThat((String) n).contains("Margin is not enabled"));
+    }
+
+    @Test
+    void buyPlanIsCheckedAndComputedInJavaAndBadPlansGoBackToTheAi() {
+        mainWithKoAndLoan();
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "40", "currency", "EUR"));
+        send("POST", "/api/advisor/goals", sharedGoal()); // 1000 EUR a month
+        given(marketData.quote("ALV.DE")).willReturn(quote("ALV.DE", "350", "EUR"));
+        given(marketData.dividends(org.mockito.ArgumentMatchers.eq("ALV.DE"), any())).willReturn(List.of(
+                new DividendEvent(LocalDate.now().minusMonths(6), new BigDecimal("15.40"), "EUR")));
+        var rejected = new java.util.ArrayList<String>();
+        given(advisor.planBuys(any(), any())).willAnswer(inv -> {
+            InvestmentAdvisor.PlanChecker<?> checker = inv.getArgument(1);
+            for (var bad : List.of(
+                    plan(new ToolInputs.PlannedBuy("KO", "5000", "Too much")),
+                    plan(new ToolInputs.PlannedBuy("KO", "50", "Below one share")),
+                    plan(new ToolInputs.PlannedBuy("KO", "100", "a"), new ToolInputs.PlannedBuy("ko", "100", "b")))) {
+                try {
+                    checker.check(bad);
+                } catch (ToolException e) {
+                    rejected.add(e.getMessage());
+                }
+            }
+            return checker.check(plan(
+                    new ToolInputs.PlannedBuy("KO", "2000", "Steady dividend grower"),
+                    new ToolInputs.PlannedBuy("ALV.DE", "2900", "High yield, euro income")));
+        });
+
+        var r = send("POST", "/api/advisor/buy-plan", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true));
+
+        assertThat(rejected).hasSize(3);
+        assertThat(rejected.get(0)).contains("above the budget of 4930.76 EUR");
+        assertThat(rejected.get(1)).contains("less than one share (63.0000 EUR)");
+        assertThat(rejected.get(2)).contains("KO is in the plan twice");
+
+        var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
+        verify(advisor).planBuys(captor.capture(), any());
+        assertThat(captor.getValue().overall()).isTrue();
+        assertThat(captor.getValue().question()).contains("New cash: 3000.00 EUR")
+                .contains("Loan room: up to 1930.76 EUR").contains("goes from 31.75 % to 35.00 %");
+
+        @SuppressWarnings("unchecked")
+        var buys = (List<Map<String, Object>>) r.get("buys");
+        // KO: 70 USD x 0.9 = 63 EUR, 2000 / 63 -> 31 shares = 1953 EUR. ALV: 2900 / 350 -> 8 shares = 2800 EUR.
+        assertThat(buys).extracting(x -> x.get("symbol"), x -> x.get("shares"), x -> x.get("cost"), x -> x.get("reason"))
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("KO", "31", "1953.00", "Steady dividend grower"),
+                        org.assertj.core.groups.Tuple.tuple("ALV.DE", "8", "2800.00", "High yield, euro income"));
+        assertThat(buys.get(0)).containsEntry("expectedMonthlyDividends", "4.88") // 31 x 2.10 x 0.9 = 58.59 a year
+                .containsEntry("weightAfterPercent", "74.67");                      // (6300 + 1953) / 11053
+        assertThat(buys.get(1)).containsEntry("expectedMonthlyDividends", "10.27") // 8 x 15.40 = 123.20 a year
+                .containsEntry("dividendYieldPercent", "4.40");
+        assertThat(r).containsEntry("totalCost", "4753.00")
+                .containsEntry("cashUsed", "3000.00")
+                .containsEntry("loanUsed", "1753.00")
+                .containsEntry("loanAfter", "3753.00")
+                .containsEntry("loanToValueAfterPercent", "33.95") // 3753 / 11053, below the 35 % target
+                .containsEntry("extraAnnualInterest", "87.65")     // 5 % of 1753
+                .containsEntry("addedMonthlyDividends", "15.15")   // (58.59 + 123.20) / 12
+                .containsEntry("explanation", "Because.");
+        @SuppressWarnings("unchecked")
+        var goals = (List<Map<String, Object>>) r.get("goals");
+        assertThat(goals).singleElement().satisfies(g -> assertThat(g)
+                .containsEntry("appliesTo", "all portfolios")
+                .containsEntry("incomeBefore", "15.75").containsEntry("progressBeforePercent", "1.58")
+                .containsEntry("incomeAfter", "30.90").containsEntry("progressAfterPercent", "3.09"));
+    }
+
+    @Test
+    void buyPlanWithoutTheAiConfiguredFailsBeforeCallingIt() {
+        given(advisor.available()).willReturn(false);
+        client.post().uri("/api/advisor/buy-plan").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("portfolioId", portfolioId, "cash", "1000", "useMargin", false))
+                .exchange().expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        verify(advisor, never()).planBuys(any(), any());
+    }
+
+    /**
+     * Main: 100 KO at 70 USD (6300 EUR), a 2000 EUR loan at 5 %: loan-to-value 31.75 %. KO paid 2.10 USD over
+     * the last 12 months, counted from the real today (the buy plan uses the current date).
+     */
+    private void mainWithKoAndLoan() {
+        holding("KO", "USD", "100", "60");
+        given(marketData.quote("KO")).willReturn(quote("KO", "70", "USD"));
+        var today = LocalDate.now();
+        given(marketData.dividends(org.mockito.ArgumentMatchers.eq("KO"), any())).willReturn(List.of(1, 4, 7, 10).stream()
+                .map(m -> new DividendEvent(today.minusMonths(m), new BigDecimal("0.525"), "USD")).toList());
+        post(base + "/margin", Map.of("asOf", "2026-11-01", "amount", "2000", "currency", "EUR", "annualRate", "5"));
+    }
+
+    private static ToolInputs.SubmitBuyPlan plan(ToolInputs.PlannedBuy... buys) {
+        return new ToolInputs.SubmitBuyPlan(List.of(buys), "Because.");
+    }
+
     private static List<DividendEvent> koDividends() {
         return List.of(ev("2025-11-28"), ev("2026-03-13"), ev("2026-06-12"), ev("2026-09-15"));
     }

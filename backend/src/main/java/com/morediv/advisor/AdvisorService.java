@@ -182,7 +182,8 @@ class AdvisorService {
                 applying.stream().filter(GoalResponse::shared).toList(), history, question.strip(), LocalDate.now());
     }
 
-    private InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
+    /** All portfolios, every goal and the profile, read fresh; also used by the buy plan. */
+    InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
         var refs = portfolios.list();
         if (refs.isEmpty()) {
             throw ApiErrors.invalid("content", "Create a portfolio first.");

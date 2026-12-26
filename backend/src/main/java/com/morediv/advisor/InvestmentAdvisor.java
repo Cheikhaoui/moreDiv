@@ -14,6 +14,21 @@ interface InvestmentAdvisor {
     /** Whether the advisor can answer at all (e.g. an API key is configured). */
     boolean available();
 
+    /**
+     * A buy plan: the AI researches with the tools and hands in a plan with {@code submit_buy_plan}.
+     * {@code checker} turns it into the result, or throws {@link ToolException} to send the problem back to the
+     * AI, which fixes the plan and hands it in again.
+     *
+     * @param conversation all portfolios, no history; the question gives the portfolio and the budget
+     * @throws AdvisorException if no valid plan could be produced
+     */
+    <T> T planBuys(Conversation conversation, PlanChecker<T> checker);
+
+    @FunctionalInterface
+    interface PlanChecker<T> {
+        T check(ToolInputs.SubmitBuyPlan plan);
+    }
+
     record Turn(AdvisorMessage.Role role, String content) {
     }
 
