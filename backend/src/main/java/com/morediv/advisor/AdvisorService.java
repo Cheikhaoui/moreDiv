@@ -4,7 +4,6 @@ import com.morediv.auth.CurrentUser;
 import com.morediv.portfolio.PortfolioSnapshots;
 import com.morediv.shared.ApiErrors;
 import java.time.LocalDate;
-import java.util.HashMap;
 import java.util.List;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
@@ -18,7 +17,8 @@ import org.springframework.web.server.ResponseStatusException;
  * to a minute and must not hold a DB connection. A new session, the question and the answer are saved
  * together afterwards, so a failed call leaves no unanswered question or empty session behind.
  *
- * <p>Every question gets all goals of its portfolio(s), read fresh: a goal added or changed while a chat is
+ * <p>Goals are the user's: for all portfolios together (no portfolio) or for one portfolio. Every question
+ * gets the investor profile and every goal that applies, read fresh: a goal added or changed while a chat is
  * open applies to the next question of that chat too.
  */
 @Service
@@ -29,17 +29,19 @@ class AdvisorService {
 
     private final PortfolioSnapshots portfolios;
     private final InvestmentGoalRepository goals;
+    private final InvestorProfileRepository profiles;
     private final AdvisorSessionRepository sessions;
     private final AdvisorMessageRepository messages;
     private final InvestmentAdvisor advisor;
     private final TransactionTemplate tx;
     private final CurrentUser currentUser;
 
-    AdvisorService(PortfolioSnapshots portfolios, InvestmentGoalRepository goals, AdvisorSessionRepository sessions,
-                   AdvisorMessageRepository messages, InvestmentAdvisor advisor, TransactionTemplate tx,
-                   CurrentUser currentUser) {
+    AdvisorService(PortfolioSnapshots portfolios, InvestmentGoalRepository goals, InvestorProfileRepository profiles,
+                   AdvisorSessionRepository sessions, AdvisorMessageRepository messages, InvestmentAdvisor advisor,
+                   TransactionTemplate tx, CurrentUser currentUser) {
         this.portfolios = portfolios;
         this.goals = goals;
+        this.profiles = profiles;
         this.sessions = sessions;
         this.messages = messages;
         this.advisor = advisor;
@@ -47,68 +49,87 @@ class AdvisorService {
         this.currentUser = currentUser;
     }
 
+    // ---- Investor profile and goals ------------------------------------------------------------------------
+
+    @Transactional
+    ProfileResponse saveProfile(ProfileRequest r) {
+        long userId = currentUser.id();
+        var profile = profiles.findByUserId(userId).orElseGet(() -> new InvestorProfile(userId));
+        profile.update(r.riskTolerance(), r.maxLoanToValuePercent(), r.monthlyContribution(), r.currency(),
+                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip());
+        return ProfileResponse.from(profiles.saveAndFlush(profile));
+    }
+
+    @Transactional
+    GoalResponse addGoal(GoalRequest r) {
+        return save(new InvestmentGoal(currentUser.id()), r);
+    }
+
+    @Transactional
+    GoalResponse updateGoal(long goalId, GoalRequest r) {
+        return save(ownGoal(goalId), r);
+    }
+
+    @Transactional
+    void deleteGoal(long goalId) {
+        goals.delete(ownGoal(goalId));
+    }
+
+    private InvestmentGoal ownGoal(long goalId) {
+        return goals.findByIdAndUserId(goalId, currentUser.id()).orElseThrow(notFound("Goal"));
+    }
+
+    private GoalResponse save(InvestmentGoal goal, GoalRequest r) {
+        if (r.portfolioId() != null) {
+            portfolios.requireOwned(r.portfolioId());
+        }
+        goal.update(r.portfolioId(), r.objective().strip(), r.targetMonthlyIncome(), r.currency(), r.targetDate());
+        return GoalResponse.from(goals.saveAndFlush(goal));
+    }
+
+    private ProfileResponse profile() {
+        return profiles.findByUserId(currentUser.id()).map(ProfileResponse::from).orElse(null);
+    }
+
     // ---- Portfolio assistant -------------------------------------------------------------------------------
 
-    record Overview(boolean available, List<GoalResponse> goals, List<SessionResponse> sessions) {
+    /** @param goals the goals that apply to this portfolio: those for all portfolios first, then its own */
+    record Overview(boolean available, ProfileResponse profile, List<GoalResponse> goals, List<SessionResponse> sessions) {
     }
 
     @Transactional(readOnly = true)
     Overview overview(long portfolioId) {
         portfolios.requireOwned(portfolioId);
-        return new Overview(advisor.available(), goalsOf(portfolioId),
+        return new Overview(advisor.available(), profile(), applyingTo(portfolioId),
                 sessions.findByPortfolioIdOrderByUpdatedAtDesc(portfolioId).stream().map(SessionResponse::from).toList());
-    }
-
-    @Transactional
-    GoalResponse addGoal(long portfolioId, GoalRequest r) {
-        portfolios.requireOwned(portfolioId);
-        return save(new InvestmentGoal(portfolioId), r);
-    }
-
-    @Transactional
-    GoalResponse updateGoal(long portfolioId, long goalId, GoalRequest r) {
-        portfolios.requireOwned(portfolioId);
-        return save(goals.findByIdAndPortfolioId(goalId, portfolioId).orElseThrow(notFound("Goal")), r);
-    }
-
-    @Transactional
-    void deleteGoal(long portfolioId, long goalId) {
-        portfolios.requireOwned(portfolioId);
-        goals.delete(goals.findByIdAndPortfolioId(goalId, portfolioId).orElseThrow(notFound("Goal")));
-    }
-
-    private GoalResponse save(InvestmentGoal goal, GoalRequest r) {
-        goal.update(r.objective().strip(), r.targetMonthlyIncome(), r.targetDate(), r.monthlyContribution(),
-                r.riskTolerance(), r.maxLoanToValuePercent(),
-                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip());
-        return GoalResponse.from(goals.saveAndFlush(goal));
     }
 
     /** Starts a new chat about one portfolio with its first question. */
     SessionMessages startPortfolioSession(long portfolioId, String question) {
         var conversation = tx.execute(status -> {
-            var context = portfolioContext(portfolioId); // also checks ownership
-            if (context.goals().isEmpty()) {
+            var c = portfolioConversation(portfolioId, List.of(), question); // also checks ownership
+            if (c.sharedGoals().isEmpty() && c.single().goals().isEmpty()) {
                 throw ApiErrors.invalid("content", "Add a goal first, so the assistant knows what you want.");
             }
-            return new InvestmentAdvisor.Conversation(List.of(context), false, List.of(), question.strip(), LocalDate.now());
+            return c;
         });
         return answerAndSave(conversation, null, portfolioId);
     }
 
     // ---- Overall assistant: all of the user's portfolios ----------------------------------------------------
 
-    record PortfolioGoals(long portfolioId, String name, String baseCurrency, List<GoalResponse> goals) {
-    }
-
-    record OverallOverview(boolean available, List<PortfolioGoals> portfolios, List<SessionResponse> sessions) {
+    /** @param goals all of the user's goals, oldest first */
+    record OverallOverview(boolean available, ProfileResponse profile, List<GoalResponse> goals,
+                           List<PortfolioSnapshots.PortfolioRef> portfolios, List<SessionResponse> sessions) {
     }
 
     @Transactional(readOnly = true)
     OverallOverview overallOverview() {
-        return new OverallOverview(advisor.available(),
-                allContexts().stream().map(c -> new PortfolioGoals(c.portfolioId(), c.name(), c.baseCurrency(), c.goals())).toList(),
-                sessions.findByUserIdAndPortfolioIdIsNullOrderByUpdatedAtDesc(currentUser.id()).stream()
+        long userId = currentUser.id();
+        return new OverallOverview(advisor.available(), profile(),
+                goals.findByUserIdOrderByIdAsc(userId).stream().map(GoalResponse::from).toList(),
+                portfolios.list(),
+                sessions.findByUserIdAndPortfolioIdIsNullOrderByUpdatedAtDesc(userId).stream()
                         .map(SessionResponse::from).toList());
     }
 
@@ -133,11 +154,9 @@ class AdvisorService {
             var session = ownSession(sessionId);
             var history = messages.findTop20BySessionIdOrderByIdDesc(sessionId).reversed().stream()
                     .map(m -> new InvestmentAdvisor.Turn(m.getRole(), m.getContent())).toList();
-            if (session.getPortfolioId() == null) {
-                return overallConversation(history, question);
-            }
-            return new InvestmentAdvisor.Conversation(List.of(portfolioContext(session.getPortfolioId())), false,
-                    history, question.strip(), LocalDate.now());
+            return session.getPortfolioId() == null
+                    ? overallConversation(history, question)
+                    : portfolioConversation(session.getPortfolioId(), history, question);
         });
         return answerAndSave(conversation, sessionId, null);
     }
@@ -153,34 +172,35 @@ class AdvisorService {
         return sessions.findByIdAndUserId(sessionId, currentUser.id()).orElseThrow(notFound("Chat"));
     }
 
-    private InvestmentAdvisor.PortfolioContext portfolioContext(long portfolioId) {
+    private InvestmentAdvisor.Conversation portfolioConversation(long portfolioId, List<InvestmentAdvisor.Turn> history,
+                                                              String question) {
         String base = portfolios.baseCurrency(portfolioId); // also checks ownership
-        return new InvestmentAdvisor.PortfolioContext(portfolioId, portfolios.snapshotName(portfolioId), base,
-                goalsOf(portfolioId));
+        var applying = applyingTo(portfolioId);
+        var context = new InvestmentAdvisor.PortfolioContext(portfolioId, portfolios.snapshotName(portfolioId), base,
+                applying.stream().filter(g -> !g.shared()).toList());
+        return new InvestmentAdvisor.Conversation(List.of(context), false, profile(),
+                applying.stream().filter(GoalResponse::shared).toList(), history, question.strip(), LocalDate.now());
     }
 
     private InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
-        var contexts = allContexts();
-        if (contexts.isEmpty()) {
+        var refs = portfolios.list();
+        if (refs.isEmpty()) {
             throw ApiErrors.invalid("content", "Create a portfolio first.");
         }
-        return new InvestmentAdvisor.Conversation(contexts, true, history, question.strip(), LocalDate.now());
-    }
-
-    private List<GoalResponse> goalsOf(long portfolioId) {
-        return goals.findByPortfolioIdOrderByIdAsc(portfolioId).stream().map(GoalResponse::from).toList();
-    }
-
-    private List<InvestmentAdvisor.PortfolioContext> allContexts() {
-        var refs = portfolios.list();
-        var goalsById = new HashMap<Long, List<GoalResponse>>();
-        goals.findByPortfolioIdInOrderByIdAsc(refs.stream().map(PortfolioSnapshots.PortfolioRef::id).toList())
-                .forEach(g -> goalsById.computeIfAbsent(g.getPortfolioId(), k -> new java.util.ArrayList<>())
-                        .add(GoalResponse.from(g)));
-        return refs.stream()
+        var all = goals.findByUserIdOrderByIdAsc(currentUser.id()).stream().map(GoalResponse::from).toList();
+        var contexts = refs.stream()
                 .map(r -> new InvestmentAdvisor.PortfolioContext(r.id(), r.name(), r.baseCurrency(),
-                        goalsById.getOrDefault(r.id(), List.of())))
+                        all.stream().filter(g -> Long.valueOf(r.id()).equals(g.portfolioId())).toList()))
                 .toList();
+        return new InvestmentAdvisor.Conversation(contexts, true, profile(),
+                all.stream().filter(GoalResponse::shared).toList(), history, question.strip(), LocalDate.now());
+    }
+
+    /** Shared goals first, then the portfolio's own, each oldest first. */
+    private List<GoalResponse> applyingTo(long portfolioId) {
+        var applying = goals.findApplyingTo(currentUser.id(), portfolioId).stream().map(GoalResponse::from).toList();
+        return java.util.stream.Stream.concat(applying.stream().filter(GoalResponse::shared),
+                applying.stream().filter(g -> !g.shared())).toList();
     }
 
     /**

@@ -27,6 +27,15 @@ class AdvisorCalculatorTest {
     }
 
     @Test
+    void incomeProgressConvertsTheIncomeToTheGoalCurrency() {
+        // 300 USD a month at 0.9 EUR per USD = 270 EUR, of a 1000 EUR goal
+        var p = AdvisorCalculator.incomeProgress(new BigDecimal("300"), new BigDecimal("0.9"), new BigDecimal("1000"));
+
+        assertThat(p.estimatedMonthlyIncome()).isEqualTo("270.00");
+        assertThat(p.progressPercent()).isEqualTo("27.00");
+    }
+
+    @Test
     void exDateExactlyOneYearAgoIsOutside() {
         var list = List.of(d("2025-11-22", "1"), d("2025-11-23", "2"), d("2026-11-22", "4"));
         assertThat(AdvisorCalculator.trailingTwelveMonths(list, TODAY)).isEqualByComparingTo("6");

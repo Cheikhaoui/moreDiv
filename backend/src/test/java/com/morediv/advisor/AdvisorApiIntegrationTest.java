@@ -62,6 +62,9 @@ class AdvisorApiIntegrationTest {
     @BeforeEach
     void portfolio() {
         jdbc.update("delete from portfolio");
+        jdbc.update("delete from investment_goal"); // goals for all portfolios have no portfolio to cascade from
+        jdbc.update("delete from investor_profile");
+        jdbc.update("delete from advisor_session");
         var p = send("POST", "/api/portfolios", Map.of("name", "Main", "baseCurrency", "EUR", "marginEnabled", true));
         portfolioId = ((Number) p.get("id")).longValue();
         base = "/api/portfolios/" + portfolioId;
@@ -71,34 +74,61 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
-    void severalGoalsCanBeAddedEditedAndDeleted() {
-        assertThat(get(base + "/advisor")).containsEntry("available", true).containsEntry("goals", List.of())
-                .containsEntry("sessions", List.of());
+    void goalsAreForAllPortfoliosOrOneAndEachPortfolioSeesThoseThatApply() {
+        var us = send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD"));
+        long usId = ((Number) us.get("id")).longValue();
+        assertThat(get("/api/advisor")).containsEntry("profile", null).containsEntry("goals", List.of());
 
-        var income = send("POST", base + "/advisor/goals", goals());
-        send("POST", base + "/advisor/goals", Map.of("objective", "Keep cash for a house", "riskTolerance", "LOW"));
+        var income = send("POST", "/api/advisor/goals", sharedGoal());
+        send("POST", "/api/advisor/goals", Map.of("portfolioId", usId, "objective", "Grow the US account", "currency", "USD"));
+        send("POST", "/api/advisor/goals", Map.of("portfolioId", portfolioId, "objective", "House deposit", "currency", "EUR"));
         long incomeId = ((Number) income.get("id")).longValue();
-        send("PUT", base + "/advisor/goals/" + incomeId, Map.of("objective", "1500 EUR per month",
-                "targetMonthlyIncome", "1500", "riskTolerance", "HIGH"));
+        send("PUT", "/api/advisor/goals/" + incomeId, Map.of("objective", "1500 EUR per month",
+                "targetMonthlyIncome", "1500", "currency", "EUR"));
 
-        var g = goalsOf(get(base + "/advisor"));
-        assertThat(g).extracting(x -> x.get("objective")).containsExactly("1500 EUR per month", "Keep cash for a house");
-        assertThat(g.getFirst()).containsEntry("targetMonthlyIncome", "1500.0000").containsEntry("riskTolerance", "HIGH")
-                .containsEntry("maxLoanToValuePercent", null);
+        assertThat(goalsOf(get("/api/advisor"))).extracting(x -> x.get("objective"))
+                .containsExactly("1500 EUR per month", "Grow the US account", "House deposit");
+        // Main: the shared goal first, then its own; never another portfolio's goal.
+        var main = goalsOf(get(base + "/advisor"));
+        assertThat(main).extracting(x -> x.get("objective")).containsExactly("1500 EUR per month", "House deposit");
+        assertThat(main.getFirst()).containsEntry("portfolioId", null).containsEntry("targetMonthlyIncome", "1500.0000");
 
-        client.delete().uri(base + "/advisor/goals/" + incomeId).exchange().expectStatus().isNoContent();
-        assertThat(goalsOf(get(base + "/advisor"))).extracting(x -> x.get("objective")).containsExactly("Keep cash for a house");
-        client.delete().uri(base + "/advisor/goals/" + incomeId).exchange().expectStatus().isNotFound();
+        client.delete().uri("/api/advisor/goals/" + incomeId).exchange().expectStatus().isNoContent();
+        assertThat(goalsOf(get(base + "/advisor"))).extracting(x -> x.get("objective")).containsExactly("House deposit");
+        client.delete().uri("/api/advisor/goals/" + incomeId).exchange().expectStatus().isNotFound();
     }
 
     @Test
-    void invalidGoalsAreRejected() {
-        client.post().uri(base + "/advisor/goals").contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("objective", " ", "maxLoanToValuePercent", "150"))
+    void theInvestorProfileIsSavedOncePerUser() {
+        send("PUT", "/api/advisor/profile", profile());
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "HIGH", "currency", "EUR", "preferences", " "));
+
+        @SuppressWarnings("unchecked")
+        var p = (Map<String, Object>) get("/api/advisor").get("profile");
+        assertThat(p).containsEntry("riskTolerance", "HIGH").containsEntry("maxLoanToValuePercent", null)
+                .containsEntry("preferences", null);
+        assertThat(jdbc.queryForObject("select count(*) from investor_profile", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void invalidGoalsAndProfilesAreRejected() {
+        client.post().uri("/api/advisor/goals").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("objective", " ", "currency", "euro"))
                 .exchange().expectStatus().isBadRequest()
                 .expectBody().jsonPath("$.errors.objective").exists()
-                .jsonPath("$.errors.maxLoanToValuePercent").exists()
+                .jsonPath("$.errors.currency").exists();
+        client.put().uri("/api/advisor/profile").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("maxLoanToValuePercent", "150", "currency", "EUR"))
+                .exchange().expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.errors.maxLoanToValuePercent").exists()
                 .jsonPath("$.errors.riskTolerance").exists();
+    }
+
+    @Test
+    void aGoalCannotBeForAnotherUsersPortfolio() {
+        client.post().uri("/api/advisor/goals").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("portfolioId", 999_999, "objective", "Not mine", "currency", "EUR"))
+                .exchange().expectStatus().isNotFound();
     }
 
     @Test
@@ -110,14 +140,15 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
-    void eachSessionHasItsOwnHistoryAndAlwaysAllGoals() {
-        send("POST", base + "/advisor/goals", goals());
+    void eachSessionHasItsOwnHistoryAndAlwaysTheProfileAndGoals() {
+        send("PUT", "/api/advisor/profile", profile());
+        send("POST", "/api/advisor/goals", sharedGoal());
         given(advisor.reply(any())).willReturn("First answer", "Second answer", "Other chat answer");
 
         var started = send("POST", base + "/advisor/sessions", Map.of("content", "  How is my portfolio?  "));
         long sessionId = sessionIdOf(started);
         // A goal added during the chat is used from the next question on.
-        send("POST", base + "/advisor/goals", Map.of("objective", "Keep cash for a house", "riskTolerance", "LOW"));
+        send("POST", "/api/advisor/goals", Map.of("portfolioId", portfolioId, "objective", "House deposit", "currency", "EUR"));
         var followUp = send("POST", "/api/advisor/sessions/" + sessionId + "/messages", Map.of("content", "And what to buy?"));
         send("POST", base + "/advisor/sessions", Map.of("content", "A new chat"));
 
@@ -134,8 +165,10 @@ class AdvisorApiIntegrationTest {
         assertThat(second.question()).isEqualTo("And what to buy?");
         assertThat(second.overall()).isFalse();
         assertThat(second.single().name()).isEqualTo("Main");
-        assertThat(second.single().goals()).extracting(GoalResponse::objective)
-                .containsExactly("1000 EUR per month in dividends", "Keep cash for a house");
+        assertThat(second.profile().riskTolerance()).isEqualTo(RiskTolerance.MEDIUM);
+        assertThat(second.maxLoanToValuePercent()).isEqualByComparingTo("25");
+        assertThat(second.sharedGoals()).extracting(GoalResponse::objective).containsExactly("1000 EUR per month in dividends");
+        assertThat(second.single().goals()).extracting(GoalResponse::objective).containsExactly("House deposit");
         assertThat(second.history()).containsExactly(
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.USER, "How is my portfolio?"),
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.ASSISTANT, "First answer"));
@@ -153,7 +186,7 @@ class AdvisorApiIntegrationTest {
 
     @Test
     void aFailedAnswerSavesNothing() {
-        send("POST", base + "/advisor/goals", goals());
+        send("POST", "/api/advisor/goals", sharedGoal());
         willThrow(new AdvisorException(HttpStatus.SERVICE_UNAVAILABLE, "AI down", null)).given(advisor).reply(any());
 
         client.post().uri(base + "/advisor/sessions").contentType(MediaType.APPLICATION_JSON)
@@ -176,7 +209,9 @@ class AdvisorApiIntegrationTest {
         given(marketData.dividends(anyString(), any())).willReturn(koDividends());
         post(base + "/margin", Map.of("asOf", "2026-11-01", "amount", "2000", "currency", "EUR", "annualRate", "5"));
 
-        var report = tools.portfolio(portfolioId, goal(), TODAY);
+        given(marketData.exchangeRate("EUR", "USD")).willReturn(new BigDecimal("1.111111"));
+
+        var report = tools.portfolio(portfolioId, goal(), new BigDecimal("25"), TODAY);
 
         // 100 x 70 USD x 0.9 = 6300 EUR; dividends 2.10 USD per share -> 100 x 2.10 x 0.9 = 189 EUR a year
         assertThat(report.portfolio().holdingsValue()).isEqualByComparingTo("6300");
@@ -188,10 +223,13 @@ class AdvisorApiIntegrationTest {
         assertThat(ko.yieldOnCostPercent()).isEqualTo("3.50");
         assertThat(report.estimatedAnnualDividendIncome()).isEqualTo("189.00");
         assertThat(report.estimatedMonthlyDividendIncome()).isEqualTo("15.75");
-        assertThat(report.incomeGoals()).singleElement()           // only "Income" has a target
-                .satisfies(g -> assertThat(g.progressPercent()).isEqualTo("1.58")); // 15.75 / 1000
-        assertThat(report.goalMaxLoanToValuePercent()).isEqualByComparingTo("25"); // the stricter of 40 and 25
-        assertThat(report.loanToValueAboveGoalMax()).isTrue();     // 31.75 % > 25 %
+        assertThat(report.incomeGoals()).extracting(AdvisorTools.IncomeGoalProgress::appliesTo,
+                        AdvisorTools.IncomeGoalProgress::estimatedMonthlyIncome, AdvisorTools.IncomeGoalProgress::progressPercent)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("all portfolios", new BigDecimal("15.75"), new BigDecimal("1.58")), // 15.75 / 1000 EUR
+                        org.assertj.core.groups.Tuple.tuple("this portfolio", new BigDecimal("17.50"), new BigDecimal("8.75"))); // 15.75 / 0.9 = 17.50 of 200 USD
+        assertThat(report.notes()).anyMatch(n -> n.contains("only this portfolio's income"));
+        assertThat(report.loanToValueAboveMax()).isTrue();         // 31.75 % > 25 %
     }
 
     @Test
@@ -200,13 +238,13 @@ class AdvisorApiIntegrationTest {
         given(marketData.quote("KO")).willReturn(quote("KO", "70", "USD"));
         given(marketData.dividends(anyString(), any())).willReturn(koDividends());
 
-        var r = tools.simulatePurchase(portfolioId, goal(), "ko", "1000", true, TODAY);
+        var r = tools.simulatePurchase(portfolioId, new BigDecimal("25"), "ko", "1000", true, TODAY);
 
         assertThat(r.result().shares()).isEqualByComparingTo("15");
         assertThat(r.result().cost()).isEqualTo("945.00");
         assertThat(r.result().loanAfter()).isEqualTo("945.00");
         assertThat(r.result().loanToValueAfterPercent()).isEqualTo("13.04"); // 945 / 7245
-        assertThat(r.exceedsGoalMaxLoanToValue()).isFalse();
+        assertThat(r.exceedsMaxLoanToValue()).isFalse();
         assertThat(r.notes()).contains("No loan interest rate is recorded, so the interest cost is unknown.");
     }
 
@@ -230,7 +268,8 @@ class AdvisorApiIntegrationTest {
 
     @Test
     void overallChatSeesAllPortfoliosAndKeepsItsOwnSessions() {
-        send("POST", base + "/advisor/goals", goals());
+        send("POST", "/api/advisor/goals", sharedGoal());
+        send("POST", "/api/advisor/goals", Map.of("portfolioId", portfolioId, "objective", "House deposit", "currency", "EUR"));
         send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD", "marginEnabled", false));
         given(advisor.reply(any())).willReturn("Portfolio answer", "Overall answer", "Overall follow-up");
         send("POST", base + "/advisor/sessions", Map.of("content", "About Main"));
@@ -244,7 +283,8 @@ class AdvisorApiIntegrationTest {
         assertThat(overall.overall()).isTrue();
         assertThat(overall.history()).isEmpty(); // the portfolio chat is separate
         assertThat(overall.portfolios()).extracting(InvestmentAdvisor.PortfolioContext::name).containsExactly("Main", "US");
-        assertThat(overall.portfolios().get(0).goals()).hasSize(1);
+        assertThat(overall.sharedGoals()).hasSize(1);
+        assertThat(overall.portfolios().get(0).goals()).extracting(GoalResponse::objective).containsExactly("House deposit");
         assertThat(overall.portfolios().get(1).goals()).isEmpty();
         var followUp = captor.getAllValues().get(2);
         assertThat(followUp.overall()).isTrue();
@@ -269,9 +309,9 @@ class AdvisorApiIntegrationTest {
         given(marketData.dividends(anyString(), any())).willReturn(koDividends());
 
         var report = tools.allPortfolios(List.of(
-                new InvestmentAdvisor.PortfolioContext(portfolioId, "Main", "EUR", goal()),
+                new InvestmentAdvisor.PortfolioContext(portfolioId, "Main", "EUR", List.of()),
                 new InvestmentAdvisor.PortfolioContext(((Number) eurMain.get("id")).longValue(), "Another EUR", "EUR", List.of()),
-                new InvestmentAdvisor.PortfolioContext(usId, "US", "USD", List.of())), TODAY);
+                new InvestmentAdvisor.PortfolioContext(usId, "US", "USD", List.of())), goal().subList(0, 1), null, TODAY);
 
         // EUR is used by 2 of 3 portfolios. US: 10 x 70 USD = 700 USD = 630 EUR. Total 6930 EUR.
         assertThat(report.combinedCurrency()).isEqualTo("EUR");
@@ -282,6 +322,10 @@ class AdvisorApiIntegrationTest {
                 .satisfies(e -> assertThat(e.value()).isEqualTo("6930.00"))
                 .satisfies(e -> assertThat(e.weightPercent()).isEqualTo("100.00"));
         assertThat(report.portfolios()).hasSize(3);
+        // Shared goal measured on the combined income: 207.90 / 12 = 17.325 -> 17.32 EUR (half-even) of 1000 EUR.
+        assertThat(report.sharedIncomeGoals()).first()
+                .satisfies(g -> assertThat(g.estimatedMonthlyIncome()).isEqualTo("17.32"))
+                .satisfies(g -> assertThat(g.progressPercent()).isEqualTo("1.73"));
     }
 
     private static List<DividendEvent> koDividends() {
@@ -292,12 +336,11 @@ class AdvisorApiIntegrationTest {
         return new DividendEvent(LocalDate.parse(date), new BigDecimal("0.525"), "USD");
     }
 
+    /** A shared goal in EUR and one for a single portfolio in USD. */
     private static List<GoalResponse> goal() {
         return List.of(
-                new GoalResponse(1, "Income", new BigDecimal("1000"), null, null, RiskTolerance.MEDIUM,
-                        new BigDecimal("40"), null, Instant.now()),
-                new GoalResponse(2, "Safety", null, null, null, RiskTolerance.LOW, new BigDecimal("25"), null,
-                        Instant.now()));
+                new GoalResponse(1, null, "Income", new BigDecimal("1000"), "EUR", null, Instant.now()),
+                new GoalResponse(2, 1L, "US income", new BigDecimal("200"), "USD", null, Instant.now()));
     }
 
     @SuppressWarnings("unchecked")
@@ -315,9 +358,13 @@ class AdvisorApiIntegrationTest {
         return ((Number) ((Map<String, Object>) sessionMessages.get("session")).get("id")).longValue();
     }
 
-    private static Map<String, Object> goals() {
-        return Map.of("objective", "1000 EUR per month in dividends", "targetMonthlyIncome", "1000",
-                "riskTolerance", "MEDIUM", "maxLoanToValuePercent", "25", "preferences", "No tobacco");
+    private static Map<String, Object> sharedGoal() {
+        return Map.of("objective", "1000 EUR per month in dividends", "targetMonthlyIncome", "1000", "currency", "EUR");
+    }
+
+    private static Map<String, Object> profile() {
+        return Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "25", "monthlyContribution", "500",
+                "currency", "EUR", "preferences", "No tobacco");
     }
 
     private static Quote quote(String symbol, String price, String currency) {

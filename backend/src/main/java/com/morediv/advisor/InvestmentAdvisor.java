@@ -17,7 +17,7 @@ interface InvestmentAdvisor {
     record Turn(AdvisorMessage.Role role, String content) {
     }
 
-    /** A portfolio the conversation is about, with all of its goals (empty if none are set). */
+    /** A portfolio the conversation is about, with the goals for this portfolio alone (not the shared ones). */
     record PortfolioContext(long portfolioId, String name, String baseCurrency, List<GoalResponse> goals) {
 
         public PortfolioContext {
@@ -28,10 +28,28 @@ interface InvestmentAdvisor {
     /**
      * @param portfolios the one portfolio of a portfolio chat, or all of the user's portfolios when {@code overall}
      * @param overall    the chat on the portfolios page, about all portfolios together
+     * @param profile    how the user invests (risk, loan limit, preferences); null if not set
+     * @param sharedGoals the goals for all portfolios together
      * @param history    earlier messages of the session, oldest first, starting with a USER message and alternating
      */
-    record Conversation(List<PortfolioContext> portfolios, boolean overall, List<Turn> history, String question,
-                        LocalDate today) {
+    record Conversation(List<PortfolioContext> portfolios, boolean overall, ProfileResponse profile,
+                        List<GoalResponse> sharedGoals, List<Turn> history, String question, LocalDate today) {
+
+        public Conversation {
+            sharedGoals = List.copyOf(sharedGoals);
+        }
+
+        /** The maximum loan-to-value from the profile, or null. */
+        java.math.BigDecimal maxLoanToValuePercent() {
+            return profile == null ? null : profile.maxLoanToValuePercent();
+        }
+
+        /** The goals that apply to one portfolio: the shared ones and its own. */
+        List<GoalResponse> goalsFor(PortfolioContext p) {
+            var all = new java.util.ArrayList<>(sharedGoals);
+            all.addAll(p.goals());
+            return all;
+        }
 
         /** The portfolio of a portfolio chat. */
         PortfolioContext single() {

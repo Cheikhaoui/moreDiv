@@ -25,12 +25,14 @@ import tools.jackson.databind.json.JsonMapper;
 /** No network: checks the request we would send and how tool calls are answered. */
 class ClaudeInvestmentAdvisorTest {
 
-    private static final GoalResponse INCOME = new GoalResponse(1, "Live off dividends by 2040", new BigDecimal("1500.0000"),
-            LocalDate.of(2040, 1, 1), new BigDecimal("500.0000"), RiskTolerance.LOW, new BigDecimal("20.00"),
-            "No tobacco or weapons", Instant.now());
-    private static final GoalResponse HOUSE = new GoalResponse(2, "Keep 20000 EUR available for a house in 2028",
-            null, LocalDate.of(2028, 6, 1), null, RiskTolerance.LOW, null, null, Instant.now());
-    private static final List<GoalResponse> GOALS = List.of(INCOME, HOUSE);
+    private static final ProfileResponse PROFILE = new ProfileResponse(RiskTolerance.LOW, new BigDecimal("20.00"),
+            new BigDecimal("500.0000"), "EUR", "No tobacco or weapons", Instant.now());
+    /** For all portfolios. */
+    private static final GoalResponse INCOME = new GoalResponse(1, null, "Live off dividends by 2040",
+            new BigDecimal("1500.0000"), "EUR", LocalDate.of(2040, 1, 1), Instant.now());
+    /** For portfolio 1 only. */
+    private static final GoalResponse HOUSE = new GoalResponse(2, 1L, "Keep 20000 EUR available for a house in 2028",
+            null, "EUR", LocalDate.of(2028, 6, 1), Instant.now());
 
     private final AdvisorTools tools = mock(AdvisorTools.class);
     private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build(), true, "");
@@ -50,12 +52,13 @@ class ClaudeInvestmentAdvisorTest {
         String system = raw.system().orElseThrow().string().orElseThrow();
         assertThat(system).contains("Never calculate")
                 .contains("Today is 2026-11-22")
-                .contains("Target monthly dividend income: 1500.0000 EUR")
-                .contains("Maximum loan-to-value: 20.00 %")
+                .contains("Risk tolerance: LOW")
+                .contains("Maximum loan-to-value (for every portfolio): 20.00 %")
+                .contains("Monthly contribution (new money each month, all portfolios together): 500.0000 EUR")
                 .contains("Preferences and exclusions: No tobacco or weapons")
-                .contains("<goal number=\"1\">\nObjective: Live off dividends by 2040")
-                .contains("<goal number=\"2\">\nObjective: Keep 20000 EUR available for a house in 2028")
-                .contains("several goals");
+                .contains("<goals_for_all_portfolios>\n<goal>\nObjective: Live off dividends by 2040\n"
+                        + "Target monthly dividend income: 1500.0000 EUR")
+                .contains("<goals_for_this_portfolio_only>\n<goal>\nObjective: Keep 20000 EUR available for a house in 2028");
     }
 
     @Test
@@ -84,7 +87,16 @@ class ClaudeInvestmentAdvisorTest {
         assertThat(system).contains("all of the user's portfolios")
                 .contains("<portfolio id=\"1\" name=\"Main\" baseCurrency=\"EUR\">")
                 .contains("<portfolio id=\"2\" name=\"US\" baseCurrency=\"USD\">")
-                .contains("No goals set for this portfolio.");
+                .contains("<investor_profile>\nNot set.")
+                .contains("<portfolio id=\"2\" name=\"US\" baseCurrency=\"USD\">\n</portfolio>");
+    }
+
+    @Test
+    void portfolioToolGetsTheSharedAndOwnGoalsAndTheProfileLimit() {
+        advisor.run(use("get_portfolio", Map.of()), conversation(List.of()));
+
+        org.mockito.Mockito.verify(tools).portfolio(1, List.of(INCOME, HOUSE), new BigDecimal("20.00"),
+                LocalDate.of(2026, 11, 22));
     }
 
     @Test
@@ -151,15 +163,15 @@ class ClaudeInvestmentAdvisorTest {
     }
 
     private static InvestmentAdvisor.Conversation conversation(List<InvestmentAdvisor.Turn> history) {
-        return new InvestmentAdvisor.Conversation(List.of(new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", GOALS)),
-                false, history, "What should I buy?", LocalDate.of(2026, 11, 22));
+        return new InvestmentAdvisor.Conversation(List.of(new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", List.of(HOUSE))),
+                false, PROFILE, List.of(INCOME), history, "What should I buy?", LocalDate.of(2026, 11, 22));
     }
 
     private static InvestmentAdvisor.Conversation overall() {
         return new InvestmentAdvisor.Conversation(List.of(
-                new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", GOALS),
+                new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", List.of(HOUSE)),
                 new InvestmentAdvisor.PortfolioContext(2, "US", "USD", List.of())),
-                true, List.of(), "Compare my portfolios", LocalDate.of(2026, 11, 22));
+                true, null, List.of(INCOME), List.of(), "Compare my portfolios", LocalDate.of(2026, 11, 22));
     }
 
     private static BetaToolUseBlock use(String name, Map<String, Object> input) {

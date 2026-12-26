@@ -151,6 +151,22 @@ final class AdvisorCalculator {
                     BigDecimal estimatedMonthlyDividendIncome, BigDecimal dividendYieldOnValuePercent) {
     }
 
+    /**
+     * Progress towards a monthly income goal whose target is in another currency than the income.
+     *
+     * @param monthlyIncome  estimated monthly dividend income, in its own currency
+     * @param rateToGoal     1 unit of the income's currency in the goal's currency
+     * @param target         the goal's monthly income, in the goal's currency
+     */
+    static IncomeProgress incomeProgress(BigDecimal monthlyIncome, BigDecimal rateToGoal, BigDecimal target) {
+        BigDecimal inGoalCurrency = money(monthlyIncome.multiply(rateToGoal));
+        return new IncomeProgress(inGoalCurrency, percent(inGoalCurrency, target));
+    }
+
+    /** @param estimatedMonthlyIncome in the goal's currency */
+    record IncomeProgress(BigDecimal estimatedMonthlyIncome, BigDecimal progressPercent) {
+    }
+
     static Combined combine(String currency, List<PortfolioTotals> portfolios) {
         BigDecimal value = BigDecimal.ZERO;
         BigDecimal loan = BigDecimal.ZERO;

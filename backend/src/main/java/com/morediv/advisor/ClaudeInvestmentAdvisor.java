@@ -79,11 +79,12 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             - Prices, yields, dividend amounts, values and portfolio figures still come only from the tools, not
               from web pages. Facts you report from the web (e.g. "revenue grew 4 % according to the Q3 report")
               must be attributed to their source.
-            - A portfolio can have several goals: keep all of them in mind in every answer, say which goal a
-              suggestion serves, and point out when two goals pull in different directions.
-            - Respect the goals: risk tolerance, preferences and exclusions, and especially the maximum
-              loan-to-value. Be conservative with margin: never suggest borrowing that would take the
-              loan-to-value above the user's maximum, and point out when it is already above it.
+            - Goals are for all portfolios together or for one portfolio only. Keep every goal that applies in
+              mind in every answer, say which goal a suggestion serves, and point out when goals pull in
+              different directions. A goal for all portfolios is reached by the portfolios together.
+            - Respect the investor profile: risk tolerance, preferences and exclusions, and especially the
+              maximum loan-to-value, which applies to each portfolio. Be conservative with margin: never
+              suggest borrowing that would take the loan-to-value above the user's maximum, and point out when it is already above it.
             - Look at concentration (weights), sectors and currencies when judging diversification.
 
             Style:
@@ -214,42 +215,56 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         return builder.addUserMessage(c.question());
     }
 
-    /** The date and all goals of each portfolio, appended to the system prompt. Stable, so it stays cached. */
+    /**
+     * The date, the investor profile, the goals for all portfolios and each portfolio with its own goals,
+     * appended to the system prompt. Stable during a chat, so it stays cached.
+     */
     static String context(Conversation c) {
-        var sb = new StringBuilder("Today is ").append(c.today()).append(".\n");
+        var sb = new StringBuilder("Today is ").append(c.today()).append(".\n\n<investor_profile>\n");
+        var profile = c.profile();
+        if (profile == null) {
+            sb.append("Not set. Ask about risk tolerance before suggesting anything risky.\n");
+        } else {
+            sb.append("Risk tolerance: ").append(profile.riskTolerance()).append('\n');
+            if (profile.maxLoanToValuePercent() != null) {
+                sb.append("Maximum loan-to-value (for every portfolio): ")
+                        .append(profile.maxLoanToValuePercent().toPlainString()).append(" %\n");
+            }
+            line(sb, "Monthly contribution (new money each month, all portfolios together)",
+                    profile.monthlyContribution(), profile.currency());
+            if (profile.preferences() != null && !profile.preferences().isBlank()) {
+                sb.append("Preferences and exclusions: ").append(profile.preferences()).append('\n');
+            }
+        }
+        sb.append("</investor_profile>\n\n<goals_for_all_portfolios>\n");
+        if (c.sharedGoals().isEmpty()) {
+            sb.append("None.\n");
+        }
+        c.sharedGoals().forEach(g -> goal(sb, g));
+        sb.append("</goals_for_all_portfolios>\n");
         if (c.portfolios().isEmpty()) {
-            sb.append("The user has no portfolios yet.\n");
+            sb.append("\nThe user has no portfolios yet.\n");
         }
         for (var p : c.portfolios()) {
             sb.append("\n<portfolio id=\"").append(p.portfolioId()).append("\" name=\"").append(p.name())
-                    .append("\" baseCurrency=\"").append(p.baseCurrency()).append("\">\n<goals>\n");
-            if (p.goals().isEmpty()) {
-                sb.append("No goals set for this portfolio.\n");
+                    .append("\" baseCurrency=\"").append(p.baseCurrency()).append("\">\n");
+            if (!p.goals().isEmpty()) {
+                sb.append("<goals_for_this_portfolio_only>\n");
+                p.goals().forEach(g -> goal(sb, g));
+                sb.append("</goals_for_this_portfolio_only>\n");
             }
-            for (int i = 0; i < p.goals().size(); i++) {
-                sb.append("<goal number=\"").append(i + 1).append("\">\n");
-                goal(sb, p.goals().get(i), p.baseCurrency());
-                sb.append("</goal>\n");
-            }
-            sb.append("</goals>\n</portfolio>\n");
+            sb.append("</portfolio>\n");
         }
         return sb.toString();
     }
 
-    private static void goal(StringBuilder sb, GoalResponse g, String currency) {
-        sb.append("Objective: ").append(g.objective()).append('\n');
-        line(sb, "Target monthly dividend income", g.targetMonthlyIncome(), currency);
+    private static void goal(StringBuilder sb, GoalResponse g) {
+        sb.append("<goal>\nObjective: ").append(g.objective()).append('\n');
+        line(sb, "Target monthly dividend income", g.targetMonthlyIncome(), g.currency());
         if (g.targetDate() != null) {
             sb.append("Target date: ").append(g.targetDate()).append('\n');
         }
-        line(sb, "Monthly contribution (new money each month)", g.monthlyContribution(), currency);
-        sb.append("Risk tolerance: ").append(g.riskTolerance()).append('\n');
-        if (g.maxLoanToValuePercent() != null) {
-            sb.append("Maximum loan-to-value: ").append(g.maxLoanToValuePercent().toPlainString()).append(" %\n");
-        }
-        if (g.preferences() != null && !g.preferences().isBlank()) {
-            sb.append("Preferences and exclusions: ").append(g.preferences()).append('\n');
-        }
+        sb.append("</goal>\n");
     }
 
     private static void line(StringBuilder sb, String label, BigDecimal amount, String currency) {
@@ -281,13 +296,13 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             Object output = switch (use.name()) {
                 case ToolInputs.GET_PORTFOLIO -> {
                     var p = singleOnly(c, use.name());
-                    yield tools.portfolio(p.portfolioId(), p.goals(), c.today());
+                    yield tools.portfolio(p.portfolioId(), c.goalsFor(p), c.maxLoanToValuePercent(), c.today());
                 }
                 case ToolInputs.GET_ALL_PORTFOLIOS -> {
                     if (!c.overall()) {
                         throw new ToolException("Unknown tool " + use.name() + ".");
                     }
-                    yield tools.allPortfolios(c.portfolios(), c.today());
+                    yield tools.allPortfolios(c.portfolios(), c.sharedGoals(), c.maxLoanToValuePercent(), c.today());
                 }
                 case "get_stock_info" -> tools.stockInfo(use.input(ToolInputs.GetStockInfo.class).symbol(), c.today());
                 case "search_stocks" -> tools.search(use.input(ToolInputs.SearchStocks.class).query());
@@ -298,11 +313,11 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                         var p = c.portfolios().stream().filter(x -> x.portfolioId() == in.portfolioId()).findFirst()
                                 .orElseThrow(() -> new ToolException("Unknown portfolioId " + in.portfolioId()
                                         + ". Use an id from get_all_portfolios."));
-                        yield tools.simulatePurchase(p.portfolioId(), p.goals(), in.symbol(), in.amount(),
+                        yield tools.simulatePurchase(p.portfolioId(), c.maxLoanToValuePercent(), in.symbol(), in.amount(),
                                 in.fundedWithLoan(), c.today());
                     }
                     var in = use.input(ToolInputs.SimulatePurchase.class);
-                    yield tools.simulatePurchase(c.single().portfolioId(), c.single().goals(), in.symbol(), in.amount(),
+                    yield tools.simulatePurchase(c.single().portfolioId(), c.maxLoanToValuePercent(), in.symbol(), in.amount(),
                             in.fundedWithLoan(), c.today());
                 }
                 default -> throw new ToolException("Unknown tool " + use.name() + ".");

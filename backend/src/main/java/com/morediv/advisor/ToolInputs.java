@@ -19,7 +19,7 @@ final class ToolInputs {
             The user's portfolio at live prices: every open holding (shares, cost, price, value, weight, gain,
             dividends received), totals in the base currency, margin loan, loan-to-value and how far prices can
             fall, estimated dividend income from the last 12 months' dividends, and progress towards each
-            monthly income goal. Call it whenever the answer depends on the portfolio.""";
+            monthly income goal that applies (for goals of all portfolios: this portfolio's share only). Call it whenever the answer depends on the portfolio.""";
 
     @JsonTypeName("get_stock_info")
     @JsonClassDescription("""
@@ -42,8 +42,7 @@ final class ToolInputs {
     @JsonClassDescription("""
             What buying a stock for an amount would do: whole shares bought, cost, money left, expected yearly
             dividends, the stock's weight afterwards, and (when paid with the margin loan) the new loan,
-            loan-to-value and yearly interest. Compares the result with the strictest maximum loan-to-value
-            of the user.s goals.
+            loan-to-value and yearly interest. Compares the result with the user's maximum loan-to-value.
             Fees are not included.""")
     record SimulatePurchase(
             @JsonPropertyDescription("Yahoo Finance symbol, e.g. KO")
@@ -59,9 +58,10 @@ final class ToolInputs {
     static final String GET_ALL_PORTFOLIOS = "get_all_portfolios";
     static final String GET_ALL_PORTFOLIOS_DESCRIPTION = """
             All of the user's portfolios at live prices: for each portfolio the same report as get_portfolio
-            (holdings, totals, loan, loan-to-value, dividend income, goal progress against that portfolio's
+            (holdings, totals, loan, loan-to-value, dividend income, progress of that portfolio's own
             goals), plus combined totals of all portfolios in one currency (value, loan, net value,
-            loan-to-value, dividend income, yield) and exposure per stock and per currency across portfolios
+            loan-to-value, dividend income, yield), progress of the goals for all portfolios against the combined
+            income, and exposure per stock and per currency across portfolios
             (the same stock in two portfolios is added up). Call it whenever the answer depends on the portfolios.""";
 
     @JsonTypeName("simulate_purchase")
@@ -69,7 +69,7 @@ final class ToolInputs {
             What buying a stock for an amount in one of the portfolios would do: whole shares bought, cost, money
             left, expected yearly dividends, the stock's weight in that portfolio afterwards, and (when paid with
             that portfolio's margin loan) the new loan, loan-to-value and yearly interest, compared with the
-            strictest maximum loan-to-value of that portfolio.s goals. Fees are not included.""")
+            user's maximum loan-to-value. Fees are not included.""")
     record SimulatePurchaseInPortfolio(
             @JsonPropertyDescription("Id of the portfolio to buy in, from get_all_portfolios (portfolio.portfolioId)")
             long portfolioId,

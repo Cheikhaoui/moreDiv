@@ -11,7 +11,7 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - **Auth (later):** Spring Security + JWT
 - **AI:** Claude via the official Anthropic Java SDK (`com.anthropic:anthropic-java`), model `claude-opus-5-5`.
   Key from the `ANTHROPIC_API_KEY` env var or `backend/.env` (git-ignored; template in `backend/.env.example`). Used to read imported statements (`statement` feature) and for the investment assistant
-  (`advisor` feature: several goals per portfolio + chat sessions; Claude calls read-only Java tools in `AdvisorTools` for every number)
+  (`advisor` feature: investor profile, goals for all portfolios or one, chat sessions; Claude calls read-only Java tools in `AdvisorTools` for every number)
 - **API docs:** springdoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`)
 - **Frontend:** React 19 + TypeScript + Vite, TanStack Query, Tailwind v4 + shadcn/ui, Recharts (later)
 - **Mobile (later):** Capacitor wraps the web app, so the frontend must stay a **static build with no SSR**
