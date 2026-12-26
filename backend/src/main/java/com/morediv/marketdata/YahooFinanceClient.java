@@ -194,7 +194,8 @@ class YahooFinanceClient implements MarketDataProvider {
                 text(meta, "currency"),
                 text(meta, "exchangeName"),
                 text(meta, "fullExchangeName"),
-                time != null && time.canConvertToLong() ? Instant.ofEpochSecond(time.longValue()) : null);
+                time != null && time.canConvertToLong() ? Instant.ofEpochSecond(time.longValue()) : null,
+                text(meta, "instrumentType"));
     }
 
     private static String text(JsonNode node, String field) {

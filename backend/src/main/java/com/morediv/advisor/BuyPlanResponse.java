@@ -14,17 +14,33 @@ import java.util.List;
 record BuyPlanResponse(BuyPlanBudget budget, List<Buy> buys, BigDecimal totalCost, BigDecimal cashUsed,
                        BigDecimal loanUsed, BigDecimal cashLeft, BigDecimal loanAfter,
                        BigDecimal loanToValueAfterPercent, BigDecimal extraAnnualInterest,
-                       BigDecimal addedAnnualDividends, BigDecimal addedMonthlyDividends, List<GoalImpact> goals,
-                       String explanation, List<String> notes) {
+                       BigDecimal addedAnnualDividends, BigDecimal addedMonthlyDividends, AllPortfolios allPortfolios,
+                       List<GoalImpact> goals, String explanation, List<String> notes) {
 
     /**
-     * @param price             one share in {@code priceCurrency}
-     * @param priceInBase       one share in the base currency
-     * @param weightAfterPercent the stock's share of the portfolio after the plan
+     * @param fund               an ETF or other fund (else a single stock)
+     * @param highYield          counts as high-yield under the profile's limits
+     * @param price              one share in {@code priceCurrency}
+     * @param priceInBase        one share in the base currency
+     * @param weightNowPercent   the symbol's share of all portfolios together today
+     * @param weightAfterPercent its share of all portfolios together after the whole plan
+     * @param limitPercent       its weight limit; null = none
      */
-    record Buy(String symbol, String name, BigDecimal shares, BigDecimal price, String priceCurrency,
-               BigDecimal priceInBase, BigDecimal cost, BigDecimal dividendYieldPercent,
-               BigDecimal expectedMonthlyDividends, BigDecimal weightAfterPercent, String reason) {
+    record Buy(String symbol, String name, boolean fund, boolean highYield, BigDecimal shares, BigDecimal price,
+               String priceCurrency, BigDecimal priceInBase, BigDecimal cost, BigDecimal dividendYieldPercent,
+               BigDecimal expectedMonthlyDividends, BigDecimal weightNowPercent, BigDecimal weightAfterPercent,
+               BigDecimal limitPercent, String reason) {
+    }
+
+    /**
+     * All portfolios together, before and after the whole plan, in {@code currency}.
+     *
+     * @param currencies each currency's share; the limit applies to all but the main one
+     */
+    record AllPortfolios(String currency, BigDecimal yieldNowPercent, BigDecimal yieldAfterPercent,
+                         BigDecimal highYieldNowPercent, BigDecimal highYieldAfterPercent,
+                         BigDecimal highYieldLimitPercent, List<BuyPlanCalculator.CurrencyShare> currencies,
+                         PortfolioLimits limits) {
     }
 
     /**

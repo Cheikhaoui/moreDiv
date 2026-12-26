@@ -57,6 +57,8 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchase.class);
     static final List<Class<?>> OVERALL_TOOLS = List.of(
             ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchaseInPortfolio.class);
+    static final List<Class<?>> BUY_PLAN_TOOLS = List.of(
+            ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SubmitBuyPlan.class);
 
     static final String SYSTEM_PROMPT = """
             You are the investment assistant inside moreDiv, a personal app for tracking dividend stock
@@ -119,12 +121,22 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             (computed by the app so the loan-to-value stays at the user's target; never borrow more). How much to
             invest is the user's decision; what to buy is yours.
             - Call get_all_portfolios first, then check every candidate with get_stock_info (and recent news
-              with web_search when available). Prefer stocks that serve the goals, fit the investor profile and
-              improve diversification across all portfolios (overlap, sectors, currencies).
-            - Spend the whole budget (cash and loan): the amounts must add up to at least 95 % of it. If you
-              think borrowing is unwise now (for example yields below the loan's interest rate), still make the
-              plan and say so clearly in the explanation; the user can untick borrowing.
+              with web_search when available).
+            - Choosing, in this order: add to stocks and ETFs already owned first. Pick a new holding only if it
+              fills a clear gap and does not overlap an ETF already owned (same region and dividend style). Follow
+              the profile and goals (for example withholding tax preferences). Avoid dividend cutters and stocks
+              whose price and dividend are both falling.
+            - Weights are always of all portfolios together, never of one portfolio. The app enforces the
+              profile's limits on the whole plan: it cuts a stock to the most whole shares that fit, drops one
+              that cannot fit and gives the money to the next stocks, then tells you. Hand the plan in again with
+              exactly the amounts it gives.
+            - Spend the whole budget (cash and loan): the amounts must add up to at least 95 % of it, unless the
+              app cut them for the limits. If you think borrowing is unwise now, still make the plan and say so
+              in the explanation; the user can untick borrowing.
             - Round amounts (e.g. "1500"); a stock's amount must buy at least one whole share.
+            - Figures in the reasons and explanation (weights, yields, growth, limits) must come from a tool
+              result or the app's figures; the table already shows shares, costs, weights and yields, so you
+              rarely need them. The app rejects text with other percentages.
             - Finish by calling submit_buy_plan. Text outside that tool is not shown to the user. If the app
               rejects the plan, fix what it says and call submit_buy_plan again.
             """;
@@ -174,6 +186,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     public <T> T planBuys(Conversation c, PlanChecker<T> checker) {
         requireAvailable();
         var params = params(c, webSearch, true);
+        var evidence = new StringBuilder(context(c));
         boolean reminded = false;
         for (int round = 0; round <= MAX_PLAN_ROUNDS; round++) {
             BetaMessage response = call(params.build());
@@ -196,13 +209,16 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                     }
                     BetaToolUseBlock use = block.toolUse().get();
                     if (!ToolInputs.SUBMIT_BUY_PLAN.equals(use.name())) {
-                        results.add(BetaContentBlockParam.ofToolResult(run(use, c)));
+                        var done = run(use, c);
+                        done.content().flatMap(x -> x.string()).ifPresent(t -> evidence.append('\n').append(t));
+                        results.add(BetaContentBlockParam.ofToolResult(done));
                         continue;
                     }
                     var result = BetaToolResultBlockParam.builder().toolUseId(use.id());
                     try {
-                        return checker.check(use.input(ToolInputs.SubmitBuyPlan.class));
+                        return checker.check(use.input(ToolInputs.SubmitBuyPlan.class), evidence.toString());
                     } catch (ToolException e) {
+                        evidence.append('\n').append(e.getMessage()); // the figures the app gave count as evidence
                         results.add(BetaContentBlockParam.ofToolResult(result.content(e.getMessage()).isError(true).build()));
                     } catch (RuntimeException e) { // malformed input: let Claude try again
                         log.warn("Buy plan check failed", e);
@@ -281,9 +297,11 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
         builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
-        (c.overall() ? OVERALL_TOOLS : PORTFOLIO_TOOLS).forEach(builder::addTool);
         if (buyPlan) {
-            builder.addTool(ToolInputs.SubmitBuyPlan.class);
+            // No simulate_purchase: the app computes the plan's figures for all portfolios together.
+            BUY_PLAN_TOOLS.forEach(builder::addTool);
+        } else {
+            (c.overall() ? OVERALL_TOOLS : PORTFOLIO_TOOLS).forEach(builder::addTool);
         }
         if (webSearch.enabled()) {
             // Runs on Anthropic's side: results come back in the same response, no tool_use round trip here.
@@ -323,6 +341,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             if (profile.preferences() != null && !profile.preferences().isBlank()) {
                 sb.append("Preferences and exclusions: ").append(profile.preferences()).append('\n');
             }
+            limits(sb, profile.limits());
         }
         sb.append("</investor_profile>\n\n<goals_for_all_portfolios>\n");
         if (c.sharedGoals().isEmpty()) {
@@ -344,6 +363,27 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             sb.append("</portfolio>\n");
         }
         return sb.toString();
+    }
+
+    /** The limits, in words; the app enforces them on buy plans. */
+    private static void limits(StringBuilder sb, PortfolioLimits l) {
+        if (l == null || !l.any()) {
+            return;
+        }
+        sb.append("Limits (percent of all portfolios together; the app enforces them on buy plans):\n");
+        percent(sb, "Max one single stock", l.maxStockPercent());
+        percent(sb, "Max one ETF or fund", l.maxFundPercent());
+        percent(sb, "Max one high-yield stock", l.maxHighYieldStockPercent());
+        percent(sb, "Max all high-yield holdings together (funds included)", l.maxHighYieldPercent());
+        percent(sb, "Never buy a single stock yielding more than", l.maxStockYieldPercent());
+        percent(sb, "High-yield means a yield from", l.highYieldFromPercent());
+        percent(sb, "Max any one currency other than the main one", l.maxCurrencyPercent());
+    }
+
+    private static void percent(StringBuilder sb, String label, BigDecimal value) {
+        if (value != null) {
+            sb.append("- ").append(label).append(": ").append(value.stripTrailingZeros().toPlainString()).append(" %\n");
+        }
     }
 
     private static void goal(StringBuilder sb, GoalResponse g) {

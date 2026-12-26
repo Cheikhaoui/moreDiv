@@ -17,7 +17,8 @@ interface InvestmentAdvisor {
     /**
      * A buy plan: the AI researches with the tools and hands in a plan with {@code submit_buy_plan}.
      * {@code checker} turns it into the result, or throws {@link ToolException} to send the problem back to the
-     * AI, which fixes the plan and hands it in again.
+     * AI, which fixes the plan and hands it in again. The checker also gets the evidence: everything the AI was
+     * given (context and tool results), to check that the figures in its text come from somewhere.
      *
      * @param conversation all portfolios, no history; the question gives the portfolio and the budget
      * @throws AdvisorException if no valid plan could be produced
@@ -26,7 +27,7 @@ interface InvestmentAdvisor {
 
     @FunctionalInterface
     interface PlanChecker<T> {
-        T check(ToolInputs.SubmitBuyPlan plan);
+        T check(ToolInputs.SubmitBuyPlan plan, String evidence);
     }
 
     record Turn(AdvisorMessage.Role role, String content) {

@@ -279,10 +279,20 @@ class AdvisorTools {
      *
      * @param price      one share in {@code currency} (London prices in pounds, not pence)
      * @param rateToBase 1 unit of {@code currency} in the base currency
+     * @param fund       an ETF or other fund, by the provider's type
      * @param note       set when the dividends could not be loaded; they are 0 then
      */
     record PricedStock(String symbol, String name, BigDecimal price, String currency, BigDecimal rateToBase,
-                       BigDecimal dividendPerShareLast12Months, String note) {
+                       BigDecimal dividendPerShareLast12Months, boolean fund, String note) {
+    }
+
+    /** Whether the provider lists the symbol as an ETF or fund; false when it can't be asked. */
+    boolean fund(String symbol) {
+        try {
+            return marketData.quote(symbol).fund();
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            return false;
+        }
     }
 
     PricedStock priced(String symbol, String baseCurrency, LocalDate today) {
@@ -298,9 +308,9 @@ class AdvisorTools {
         try {
             BigDecimal perShare = AdvisorCalculator.trailingTwelveMonths(
                     dividendsIn(sym, price.currency(), today.minusYears(1)), today);
-            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, perShare, null);
+            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, perShare, q.fund(), null);
         } catch (UnknownSymbolException | MarketDataUnavailableException e) {
-            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, BigDecimal.ZERO,
+            return new PricedStock(q.symbol(), q.name(), price.amount(), price.currency(), rate, BigDecimal.ZERO, q.fund(),
                     "Dividends of " + sym + " could not be loaded; expected dividends are shown as 0.");
         }
     }

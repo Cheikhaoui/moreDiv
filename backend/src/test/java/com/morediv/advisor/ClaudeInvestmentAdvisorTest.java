@@ -26,7 +26,9 @@ import tools.jackson.databind.json.JsonMapper;
 class ClaudeInvestmentAdvisorTest {
 
     private static final ProfileResponse PROFILE = new ProfileResponse(RiskTolerance.LOW, new BigDecimal("20.00"),
-            new BigDecimal("500.0000"), "EUR", "No tobacco or weapons", Instant.now());
+            new BigDecimal("500.0000"), "EUR", "No tobacco or weapons",
+            new PortfolioLimits(new BigDecimal("10"), new BigDecimal("12"), null, null, null, null, new BigDecimal("40")),
+            Instant.now());
     /** For all portfolios. */
     private static final GoalResponse INCOME = new GoalResponse(1, null, "Live off dividends by 2040",
             new BigDecimal("1500.0000"), "EUR", LocalDate.of(2040, 1, 1), Instant.now());
@@ -56,6 +58,8 @@ class ClaudeInvestmentAdvisorTest {
                 .contains("Maximum loan-to-value (for every portfolio): 20.00 %")
                 .contains("Monthly contribution (new money each month, all portfolios together): 500.0000 EUR")
                 .contains("Preferences and exclusions: No tobacco or weapons")
+                .contains("- Max one single stock: 10 %\n- Max one ETF or fund: 12 %\n"
+                        + "- Max any one currency other than the main one: 40 %")
                 .contains("<goals_for_all_portfolios>\n<goal>\nObjective: Live off dividends by 2040\n"
                         + "Target monthly dividend income: 1500.0000 EUR")
                 .contains("<goals_for_this_portfolio_only>\n<goal>\nObjective: Keep 20000 EUR available for a house in 2028");
@@ -159,12 +163,12 @@ class ClaudeInvestmentAdvisorTest {
         var params = ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF, true).build();
 
         assertThat(params.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
-                .containsExactly("get_all_portfolios", "get_stock_info", "search_stocks", "simulate_purchase",
-                        "submit_buy_plan");
-        assertThat(params.tools().orElseThrow().get(4).toString()).contains("buys").contains("amount")
+                .containsExactly("get_all_portfolios", "get_stock_info", "search_stocks", "submit_buy_plan");
+        assertThat(params.tools().orElseThrow().get(3).toString()).contains("buys").contains("amount")
                 .contains("reason").contains("explanation");
         assertThat(params.system().orElseThrow().string().orElseThrow())
-                .contains("all of the user's portfolios").contains("buy plan for this month").contains("never borrow more");
+                .contains("all of the user's portfolios").contains("buy plan for this month").contains("never borrow more")
+                .contains("Weights are always of all portfolios together").contains("add to stocks and ETFs already owned first");
         // A chat has no plan tool.
         assertThat(ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF).build().tools()
                 .orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name()).doesNotContain("submit_buy_plan");
@@ -172,7 +176,7 @@ class ClaudeInvestmentAdvisorTest {
 
     @Test
     void buyPlanWithoutApiKeyFailsBeforeAnyCall() {
-        assertThatThrownBy(() -> advisor.planBuys(overall(), plan -> plan))
+        assertThatThrownBy(() -> advisor.planBuys(overall(), (plan, evidence) -> plan))
                 .isInstanceOf(AdvisorException.class)
                 .hasMessageContaining("ANTHROPIC_API_KEY");
     }

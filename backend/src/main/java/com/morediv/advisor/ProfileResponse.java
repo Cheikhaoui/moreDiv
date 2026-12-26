@@ -9,10 +9,11 @@ record ProfileResponse(
         BigDecimal monthlyContribution,
         String currency,
         String preferences,
+        PortfolioLimits limits,
         Instant updatedAt) {
 
     static ProfileResponse from(InvestorProfile p) {
         return new ProfileResponse(p.getRiskTolerance(), p.getMaxLoanToValue(), p.getMonthlyContribution(),
-                p.getCurrency(), p.getPreferences(), p.getUpdatedAt());
+                p.getCurrency(), p.getPreferences(), p.getLimits(), p.getUpdatedAt());
     }
 }

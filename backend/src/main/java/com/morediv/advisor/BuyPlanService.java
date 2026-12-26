@@ -9,12 +9,16 @@ import com.morediv.portfolio.PortfolioSnapshots;
 import com.morediv.shared.ApiErrors;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -28,8 +32,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 class BuyPlanService {
-
-    private static final Logger log = LoggerFactory.getLogger(BuyPlanService.class);
 
     /** Without an explicit target, borrow up to the profile's maximum loan-to-value minus this many points. */
     static final BigDecimal DEFAULT_SAFETY_MARGIN = new BigDecimal("5");
@@ -66,7 +68,9 @@ class BuyPlanService {
     }
 
     BuyPlanResponse plan(BuyPlanRequest r) {
-        BigDecimal maxLtv = maxLoanToValue();
+        var profile = profiles.findByUserId(currentUser.id()).orElse(null);
+        BigDecimal maxLtv = profile == null ? null : profile.getMaxLoanToValue();
+        PortfolioLimits limits = profile == null ? PortfolioLimits.NONE : profile.getLimits();
         PortfolioSnapshot s = portfolios.snapshot(r.portfolioId()); // also checks ownership
         if (s.loan() == null) {
             throw new AdvisorException(HttpStatus.SERVICE_UNAVAILABLE, "The margin loan of \"" + s.name()
@@ -79,8 +83,53 @@ class BuyPlanService {
         BuyPlanBudget budget = budget(r, s, maxLtv);
         var conversation = advisorService.overallConversation(List.of(), brief(budget));
         LocalDate today = conversation.today();
-        Accepted accepted = advisor.planBuys(conversation, submitted -> check(submitted, budget, s, today));
-        return respond(accepted, budget, conversation, maxLtv);
+        // All portfolios at live prices, once: every plan the AI hands in is checked against them.
+        var report = tools.allPortfolios(conversation.portfolios(), conversation.sharedGoals(), maxLtv, today);
+        var now = BuyPlanCalculator.current(report.combinedCurrency(), positions(report), limits);
+        var account = new BuyPlanCalculator.Account(s.holdingsValue(), s.loan(), budget.cash(), budget.budget(), maxLtv,
+                rate(s.baseCurrency(), report.combinedCurrency()));
+        var check = new PlanCheck(budget, s, now, account, limits, today);
+        Accepted accepted = advisor.planBuys(conversation, check::check);
+        return respond(accepted, budget, report, now.mainCurrency(), limits);
+    }
+
+    /** Every holding of every portfolio, in the combined currency, classified as stock or fund. */
+    private List<BuyPlanCalculator.Position> positions(AdvisorTools.AllPortfoliosReport report) {
+        var result = new ArrayList<BuyPlanCalculator.Position>();
+        for (var r : report.portfolios()) {
+            var s = r.portfolio();
+            BigDecimal rate;
+            try {
+                rate = marketData.exchangeRate(s.baseCurrency(), report.combinedCurrency());
+            } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+                continue; // left out of the combined totals as well (the report says so)
+            }
+            var income = new HashMap<String, AdvisorTools.PositionIncome>();
+            r.dividendIncome().forEach(i -> income.putIfAbsent(i.symbol(), i));
+            for (var p : s.positions()) {
+                if (p.marketValueInBase() == null) {
+                    continue;
+                }
+                var inc = income.get(p.symbol());
+                // The user's asset type can be wrong (an ETF entered as a stock); the provider's type settles it.
+                boolean fund = "ETF".equals(p.assetType()) || "FUND".equals(p.assetType()) || tools.fund(p.symbol());
+                result.add(new BuyPlanCalculator.Position(p.symbol(), p.currency(),
+                        fund ? BuyPlanCalculator.Kind.FUND : BuyPlanCalculator.Kind.STOCK, "REIT".equals(p.assetType()),
+                        inc == null ? null : inc.yieldOnPricePercent(), p.marketValueInBase().multiply(rate),
+                        inc == null || inc.estimatedAnnualIncomeInBase() == null ? null
+                                : inc.estimatedAnnualIncomeInBase().multiply(rate)));
+            }
+        }
+        return result;
+    }
+
+    private BigDecimal rate(String from, String to) {
+        try {
+            return marketData.exchangeRate(from, to);
+        } catch (UnknownSymbolException | MarketDataUnavailableException e) {
+            throw new AdvisorException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "No exchange rate from " + from + " to " + to + " right now. Try again later.", e);
+        }
     }
 
     // ---- budget -------------------------------------------------------------------------------------------
@@ -145,118 +194,240 @@ class BuyPlanService {
     // ---- checking the AI's plan ---------------------------------------------------------------------------
 
     private record Accepted(AdvisorCalculator.Plan plan, List<AdvisorTools.PricedStock> stocks, List<String> reasons,
-                            String explanation) {
+                            String explanation, BuyPlanCalculator.Evaluation evaluation) {
     }
 
-    private Accepted check(ToolInputs.SubmitBuyPlan p, BuyPlanBudget b, PortfolioSnapshot s, LocalDate today) {
-        var buys = p.buys() == null ? List.<ToolInputs.PlannedBuy>of() : p.buys();
-        if (buys.isEmpty()) {
-            throw new ToolException("The plan has no stocks. Add at least one.");
+    /**
+     * Checks each plan the AI hands in, for one request. When the limits cut a plan, it goes back to the AI with
+     * the amounts that fit and the real figures, so the text matches the numbers; those amounts are remembered
+     * and need not reach 95 % of the budget when handed in again.
+     */
+    private final class PlanCheck {
+
+        private final BuyPlanBudget b;
+        private final PortfolioSnapshot s;
+        private final BuyPlanCalculator.Current now;
+        private final BuyPlanCalculator.Account account;
+        private final PortfolioLimits limits;
+        private final LocalDate today;
+        private Map<String, BigDecimal> proposed = Map.of();
+
+        PlanCheck(BuyPlanBudget b, PortfolioSnapshot s, BuyPlanCalculator.Current now, BuyPlanCalculator.Account account,
+                  PortfolioLimits limits, LocalDate today) {
+            this.b = b;
+            this.s = s;
+            this.now = now;
+            this.account = account;
+            this.limits = limits;
+            this.today = today;
         }
-        if (buys.size() > ToolInputs.MAX_BUYS) {
-            throw new ToolException("At most " + ToolInputs.MAX_BUYS + " stocks per plan.");
-        }
-        if (p.explanation() == null || p.explanation().isBlank()) {
-            throw new ToolException("Add the explanation of the plan.");
-        }
-        var seen = new HashSet<String>();
-        var amounts = new ArrayList<BigDecimal>();
-        BigDecimal total = BigDecimal.ZERO;
-        for (var buy : buys) {
-            String symbol = buy.symbol() == null ? "" : buy.symbol().strip().toUpperCase(Locale.ROOT);
-            if (!seen.add(symbol)) {
-                throw new ToolException(symbol + " is in the plan twice. List it once with the whole amount.");
+
+        Accepted check(ToolInputs.SubmitBuyPlan p, String evidence) {
+            var buys = p.buys() == null ? List.<ToolInputs.PlannedBuy>of() : p.buys();
+            if (buys.isEmpty()) {
+                throw new ToolException("The plan has no stocks. Add at least one.");
             }
-            BigDecimal amount;
-            try {
-                amount = new BigDecimal(buy.amount().strip());
-            } catch (NumberFormatException | NullPointerException e) {
-                throw new ToolException("The amount of " + symbol + " must be a decimal number such as \"1500\".");
+            if (buys.size() > ToolInputs.MAX_BUYS) {
+                throw new ToolException("At most " + ToolInputs.MAX_BUYS + " stocks per plan.");
             }
-            if (amount.signum() <= 0) {
-                throw new ToolException("The amount of " + symbol + " must be positive.");
+            if (p.explanation() == null || p.explanation().isBlank()) {
+                throw new ToolException("Add the explanation of the plan.");
             }
-            amounts.add(amount);
-            total = total.add(amount);
+            var seen = new HashSet<String>();
+            var amounts = new ArrayList<BigDecimal>();
+            BigDecimal total = BigDecimal.ZERO;
+            for (var buy : buys) {
+                String symbol = buy.symbol() == null ? "" : buy.symbol().strip().toUpperCase(Locale.ROOT);
+                if (!seen.add(symbol)) {
+                    throw new ToolException(symbol + " is in the plan twice. List it once with the whole amount.");
+                }
+                BigDecimal amount;
+                try {
+                    amount = new BigDecimal(buy.amount().strip());
+                } catch (NumberFormatException | NullPointerException e) {
+                    throw new ToolException("The amount of " + symbol + " must be a decimal number such as \"1500\".");
+                }
+                if (amount.signum() <= 0) {
+                    throw new ToolException("The amount of " + symbol + " must be positive.");
+                }
+                amounts.add(amount);
+                total = total.add(amount);
+            }
+            String c = " " + b.baseCurrency();
+            if (total.compareTo(b.budget()) > 0) {
+                throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", above the budget of "
+                        + b.budget().toPlainString() + c + " (cash " + b.cash().toPlainString() + " + loan room "
+                        + b.loanRoom().toPlainString() + "). Lower them.");
+            }
+
+            var stocks = buys.stream().map(buy -> tools.priced(buy.symbol(), s.baseCurrency(), today)).toList();
+            var candidates = new ArrayList<BuyPlanCalculator.Candidate>();
+            var wanted = new LinkedHashMap<String, BigDecimal>();
+            for (int i = 0; i < stocks.size(); i++) {
+                var stock = stocks.get(i);
+                BigDecimal priceInBase = stock.price().multiply(stock.rateToBase());
+                BigDecimal shares = amounts.get(i).divide(priceInBase, 0, RoundingMode.DOWN);
+                if (shares.signum() == 0) {
+                    throw new ToolException(stock.symbol() + ": " + amounts.get(i).toPlainString() + c
+                            + " is less than one share (" + priceInBase.setScale(4, RoundingMode.HALF_EVEN).toPlainString()
+                            + c + "). Raise the amount or leave the stock out.");
+                }
+                candidates.add(new BuyPlanCalculator.Candidate(stock.symbol(), stock.currency(),
+                        stock.fund() ? BuyPlanCalculator.Kind.FUND : BuyPlanCalculator.Kind.STOCK, false,
+                        AdvisorCalculator.percent(stock.dividendPerShareLast12Months(), stock.price()), priceInBase,
+                        stock.dividendPerShareLast12Months().multiply(stock.rateToBase()), shares));
+                wanted.put(stock.symbol().toUpperCase(Locale.ROOT), shares);
+            }
+
+            BigDecimal minimum = AdvisorCalculator.money(b.budget().multiply(MIN_SHARE_OF_BUDGET));
+            if (!wanted.equals(proposed) && total.compareTo(minimum) < 0) {
+                throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", but the user decided to "
+                        + "invest the whole budget of " + b.budget().toPlainString() + c + (b.loanRoom().signum() > 0
+                        ? " (cash " + b.cash().toPlainString() + " + loan " + b.loanRoom().toPlainString() + ")" : "")
+                        + ": the amounts must add up to at least " + minimum.toPlainString() + c + ". Raise them. "
+                        + "If you think borrowing is unwise, still spend the budget and say so in the explanation.");
+            }
+
+            var allocation = BuyPlanCalculator.allocate(now, account, candidates, limits);
+            var e = BuyPlanCalculator.evaluate(now, account, candidates, allocation.shares(), limits);
+            if (!allocation.adjustments().isEmpty()) {
+                var next = new LinkedHashMap<String, BigDecimal>();
+                for (int i = 0; i < candidates.size(); i++) {
+                    if (allocation.shares().get(i).signum() > 0) {
+                        next.put(candidates.get(i).symbol().toUpperCase(Locale.ROOT), allocation.shares().get(i));
+                    }
+                }
+                proposed = next;
+                throw new ToolException("The app applied the limits to the whole plan:\n- "
+                        + String.join("\n- ", allocation.adjustments())
+                        + "\n\nHand the plan in again with exactly these amounts (leave out stocks with 0 shares), and "
+                        + "make the reasons and explanation match these figures:\n" + figures(e, candidates));
+            }
+            if (!e.violations().isEmpty()) { // cannot happen after allocate; never show a plan that breaks a limit
+                throw new ToolException("The plan breaks a limit: " + String.join(" ", e.violations()) + " Lower the amounts.");
+            }
+            String figures = figures(e, candidates);
+            String text = p.explanation() + "\n" + String.join("\n",
+                    buys.stream().map(x -> x.reason() == null ? "" : x.reason()).toList());
+            var unsupported = unsupportedPercentages(text, evidence + "\n" + figures);
+            if (!unsupported.isEmpty()) {
+                throw new ToolException("These percentages in your text are not in any tool result or the app's figures: "
+                        + String.join(", ", unsupported) + ". Rewrite the reasons and explanation with the figures below "
+                        + "(or without figures), and hand in the same amounts:\n" + figures);
+            }
+
+            var items = new ArrayList<AdvisorCalculator.PlanItem>();
+            for (int i = 0; i < candidates.size(); i++) {
+                var stock = stocks.get(i);
+                items.add(new AdvisorCalculator.PlanItem(stock.symbol(),
+                        allocation.shares().get(i).multiply(candidates.get(i).priceInBase()), stock.price(),
+                        stock.rateToBase(), stock.dividendPerShareLast12Months(), BigDecimal.ZERO));
+            }
+            var plan = AdvisorCalculator.plan(items, b.cash(), s.holdingsValue(), s.loan(), s.loanAnnualRatePercent());
+            return new Accepted(plan, stocks, buys.stream().map(ToolInputs.PlannedBuy::reason).toList(),
+                    p.explanation().strip(), e);
         }
-        String c = " " + b.baseCurrency();
-        if (total.compareTo(b.budget()) > 0) {
-            throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", above the budget of "
-                    + b.budget().toPlainString() + c + " (cash " + b.cash().toPlainString() + " + loan room "
-                    + b.loanRoom().toPlainString() + "). Lower them.");
+
+        /** The plan's figures, as the app computed them, for the AI to use in its text. */
+        private String figures(BuyPlanCalculator.Evaluation e, List<BuyPlanCalculator.Candidate> candidates) {
+            String c = " " + b.baseCurrency();
+            var sb = new StringBuilder();
+            for (int i = 0; i < candidates.size(); i++) {
+                var line = e.lines().get(i);
+                if (line.shares().signum() == 0) {
+                    continue;
+                }
+                var cand = candidates.get(i);
+                // Rounded up to the cent, so the same whole shares are bought when it is handed in again.
+                BigDecimal amount = line.shares().multiply(cand.priceInBase()).setScale(2, RoundingMode.CEILING);
+                sb.append("- ").append(line.symbol()).append(cand.kind() == BuyPlanCalculator.Kind.FUND ? " (ETF or fund)"
+                                : line.highYield() ? " (high-yield stock)" : " (stock)")
+                        .append(": ").append(line.shares().toPlainString()).append(" shares, amount \"")
+                        .append(amount.toPlainString()).append('"').append(c)
+                        .append("; weight of all portfolios ").append(pct(line.weightNowPercent())).append(" → ")
+                        .append(pct(line.weightAfterPercent()))
+                        .append(line.limitPercent() == null ? "" : " (limit " + pct(line.limitPercent()) + ")")
+                        .append("; dividend yield ").append(pct(cand.yieldPercent())).append('\n');
+            }
+            sb.append("All portfolios: dividend yield ").append(pct(e.yieldNowPercent())).append(" → ")
+                    .append(pct(e.yieldAfterPercent())).append("; high-yield holdings ").append(pct(e.highYieldNowPercent()))
+                    .append(" → ").append(pct(e.highYieldAfterPercent()))
+                    .append(limits.maxHighYieldPercent() == null ? "" : " (limit " + pct(limits.maxHighYieldPercent()) + ")");
+            for (var cur : e.currencies()) {
+                sb.append("; ").append(cur.currency()).append(' ').append(pct(cur.nowPercent())).append(" → ")
+                        .append(pct(cur.afterPercent()))
+                        .append(cur.limitPercent() == null ? "" : " (limit " + pct(cur.limitPercent()) + ")");
+            }
+            sb.append("\nLoan-to-value of \"").append(b.portfolioName()).append("\": ")
+                    .append(pct(b.loanToValuePercent())).append(" → ").append(pct(e.loanToValueAfterPercent()))
+                    .append(b.maxLoanToValuePercent() == null ? "" : " (maximum " + pct(b.maxLoanToValuePercent()) + ")");
+            return sb.toString();
         }
-        BigDecimal minimum = AdvisorCalculator.money(b.budget().multiply(MIN_SHARE_OF_BUDGET));
-        if (total.compareTo(minimum) < 0) {
-            throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", but the user decided to "
-                    + "invest the whole budget of " + b.budget().toPlainString() + c + (b.loanRoom().signum() > 0
-                    ? " (cash " + b.cash().toPlainString() + " + loan " + b.loanRoom().toPlainString() + ")" : "")
-                    + ": the amounts must add up to at least " + minimum.toPlainString() + c + ". Raise them. "
-                    + "If you think borrowing is unwise, still spend the budget and say so in the explanation.");
+    }
+
+    private static String pct(BigDecimal v) {
+        return v == null ? "unknown" : v.stripTrailingZeros().toPlainString() + " %";
+    }
+
+    private static final Pattern PERCENT = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s?%");
+    private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
+
+    /**
+     * The percentages in {@code text} that match no number in {@code evidence}, at the precision written:
+     * "12 %" matches 11.6 to 12.4, "4.3 %" matches 4.25 to 4.35. A decimal comma is read as a point.
+     */
+    static List<String> unsupportedPercentages(String text, String evidence) {
+        var known = new TreeSet<BigDecimal>();
+        var numbers = NUMBER.matcher(evidence);
+        while (numbers.find()) {
+            known.add(new BigDecimal(numbers.group()));
         }
-        var stocks = buys.stream().map(buy -> tools.priced(buy.symbol(), s.baseCurrency(), today)).toList();
-        var items = new ArrayList<AdvisorCalculator.PlanItem>();
-        for (int i = 0; i < stocks.size(); i++) {
-            var stock = stocks.get(i);
-            BigDecimal held = s.positions().stream()
-                    .filter(pos -> pos.symbol().equalsIgnoreCase(stock.symbol()) && pos.marketValueInBase() != null)
-                    .map(PortfolioSnapshot.Position::marketValueInBase)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            items.add(new AdvisorCalculator.PlanItem(stock.symbol(), amounts.get(i), stock.price(), stock.rateToBase(),
-                    stock.dividendPerShareLast12Months(), held));
-        }
-        var plan = AdvisorCalculator.plan(items, b.cash(), s.holdingsValue(), s.loan(), s.loanAnnualRatePercent());
-        for (int i = 0; i < stocks.size(); i++) {
-            var bought = plan.purchases().get(i);
-            if (bought.shares().signum() == 0) {
-                throw new ToolException(stocks.get(i).symbol() + ": " + amounts.get(i).toPlainString() + c
-                        + " is less than one share (" + bought.priceInBase().toPlainString() + c
-                        + "). Raise the amount or leave the stock out.");
+        var result = new ArrayList<String>();
+        var m = PERCENT.matcher(text);
+        while (m.find()) {
+            BigDecimal x = new BigDecimal(m.group(1).replace(',', '.'));
+            BigDecimal tolerance = BigDecimal.ONE.movePointLeft(Math.max(x.scale(), 0)).divide(BigDecimal.TWO);
+            BigDecimal nearest = known.ceiling(x.subtract(tolerance));
+            if (nearest == null || nearest.compareTo(x.add(tolerance)) > 0) {
+                result.add(m.group(1) + " %");
             }
         }
-        if (plan.loanUsed().compareTo(b.loanRoom()) > 0) { // cannot happen when the amounts fit the budget
-            throw new ToolException("The plan borrows more than the loan room. Lower the amounts.");
-        }
-        return new Accepted(plan, stocks, buys.stream().map(ToolInputs.PlannedBuy::reason).toList(),
-                p.explanation().strip());
+        return result.stream().distinct().toList();
     }
 
     // ---- the response -------------------------------------------------------------------------------------
 
-    private BuyPlanResponse respond(Accepted a, BuyPlanBudget b, InvestmentAdvisor.Conversation conversation,
-                                    BigDecimal maxLtv) {
+    private BuyPlanResponse respond(Accepted a, BuyPlanBudget b, AdvisorTools.AllPortfoliosReport report,
+                                    String mainCurrency, PortfolioLimits limits) {
         var plan = a.plan();
+        var e = a.evaluation();
         var buys = new ArrayList<BuyPlanResponse.Buy>();
         var notes = new ArrayList<String>();
         for (int i = 0; i < a.stocks().size(); i++) {
             var stock = a.stocks().get(i);
             var bought = plan.purchases().get(i);
-            buys.add(new BuyPlanResponse.Buy(stock.symbol(), stock.name(), bought.shares(), stock.price(),
-                    stock.currency(), bought.priceInBase(), bought.cost(), bought.dividendYieldPercent(),
-                    bought.expectedMonthlyDividends(), bought.weightAfterPercent(), a.reasons().get(i)));
+            var line = e.lines().get(i);
+            buys.add(new BuyPlanResponse.Buy(stock.symbol(), stock.name(), stock.fund(), line.highYield(), bought.shares(),
+                    stock.price(), stock.currency(), bought.priceInBase(), bought.cost(), bought.dividendYieldPercent(),
+                    bought.expectedMonthlyDividends(), line.weightNowPercent(), line.weightAfterPercent(),
+                    line.limitPercent(), a.reasons().get(i)));
             if (stock.note() != null) {
                 notes.add(stock.note());
             }
         }
-        notes.add("Whole shares at live prices; broker fees and taxes are not included. Dividends are gross and "
-                + "assume the last 12 months' dividends repeat.");
+        notes.add("Weights are of all portfolios together, in " + mainCurrency + ". Whole shares at live prices; broker "
+                + "fees and taxes are not included. Dividends are gross and assume the last 12 months' dividends repeat.");
+        var all = new BuyPlanResponse.AllPortfolios(mainCurrency, e.yieldNowPercent(), e.yieldAfterPercent(),
+                e.highYieldNowPercent(), e.highYieldAfterPercent(), limits.maxHighYieldPercent(), e.currencies(), limits);
         return new BuyPlanResponse(b, List.copyOf(buys), plan.totalCost(), plan.cashUsed(), plan.loanUsed(),
                 plan.cashLeft(), plan.loanAfter(), plan.loanToValueAfterPercent(), plan.extraAnnualInterest(),
-                plan.addedAnnualDividends(), plan.addedMonthlyDividends(),
-                goals(b, plan.addedMonthlyDividends(), conversation, maxLtv, notes), a.explanation(), List.copyOf(notes));
+                plan.addedAnnualDividends(), plan.addedMonthlyDividends(), all,
+                goals(b, plan.addedMonthlyDividends(), report, notes), a.explanation(), List.copyOf(notes));
     }
 
     /** Income goals that apply to the portfolio: those of all portfolios first (combined income), then its own. */
     private List<BuyPlanResponse.GoalImpact> goals(BuyPlanBudget b, BigDecimal addedMonthly,
-                                                   InvestmentAdvisor.Conversation c, BigDecimal maxLtv,
-                                                   List<String> notes) {
-        AdvisorTools.AllPortfoliosReport report;
-        try {
-            report = tools.allPortfolios(c.portfolios(), c.sharedGoals(), maxLtv, c.today());
-        } catch (RuntimeException e) {
-            log.warn("Goal progress for the buy plan failed", e);
-            notes.add("Goal progress could not be computed right now.");
-            return List.of();
-        }
+                                                   AdvisorTools.AllPortfoliosReport report, List<String> notes) {
         var before = new ArrayList<>(report.sharedIncomeGoals());
         report.portfolios().stream()
                 .filter(r -> r.portfolio().portfolioId() == b.portfolioId())

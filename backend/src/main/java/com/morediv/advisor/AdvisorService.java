@@ -56,7 +56,7 @@ class AdvisorService {
         long userId = currentUser.id();
         var profile = profiles.findByUserId(userId).orElseGet(() -> new InvestorProfile(userId));
         profile.update(r.riskTolerance(), r.maxLoanToValuePercent(), r.monthlyContribution(), r.currency(),
-                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip());
+                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip(), r.limits());
         return ProfileResponse.from(profiles.saveAndFlush(profile));
     }
 

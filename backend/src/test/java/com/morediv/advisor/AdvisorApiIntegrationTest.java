@@ -389,14 +389,14 @@ class AdvisorApiIntegrationTest {
                     plan(new ToolInputs.PlannedBuy("KO", "50", "Below one share"), new ToolInputs.PlannedBuy("ALV.DE", "4800", "x")),
                     plan(new ToolInputs.PlannedBuy("KO", "100", "a"), new ToolInputs.PlannedBuy("ko", "100", "b")))) {
                 try {
-                    checker.check(bad);
+                    checker.check(bad, "");
                 } catch (ToolException e) {
                     rejected.add(e.getMessage());
                 }
             }
             return checker.check(plan(
                     new ToolInputs.PlannedBuy("KO", "2000", "Steady dividend grower"),
-                    new ToolInputs.PlannedBuy("ALV.DE", "2900", "High yield, euro income")));
+                    new ToolInputs.PlannedBuy("ALV.DE", "2900", "High yield, euro income")), "");
         });
 
         var r = send("POST", "/api/advisor/buy-plan", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true));
@@ -439,6 +439,67 @@ class AdvisorApiIntegrationTest {
                 .containsEntry("appliesTo", "all portfolios")
                 .containsEntry("incomeBefore", "15.75").containsEntry("progressBeforePercent", "1.58")
                 .containsEntry("incomeAfter", "30.90").containsEntry("progressAfterPercent", "3.09"));
+    }
+
+    @Test
+    void buyPlanLimitsApplyToAllPortfoliosAndTheTextMustMatchTheFigures() {
+        mainWithKoAndLoan(); // Main: KO 6,300 EUR
+        var big = send("POST", "/api/portfolios", Map.of("name", "Big", "baseCurrency", "EUR"));
+        send("POST", "/api/portfolios/" + big.get("id") + "/holdings", Map.of("symbol", "VGWD.DE", "currency", "EUR",
+                "assetType", "ETF", "initialBuy", Map.of("tradeDate", "2025-01-10", "quantity", "1000", "price", "80", "fee", "0")));
+        given(marketData.quote("VGWD.DE")).willReturn(quote("VGWD.DE", "90", "EUR")); // 90,000: together 96,300
+        given(marketData.quote("ALV.DE")).willReturn(quote("ALV.DE", "350", "EUR"));
+        given(marketData.dividends(org.mockito.ArgumentMatchers.eq("ALV.DE"), any())).willReturn(List.of(
+                new DividendEvent(LocalDate.now().minusMonths(6), new BigDecimal("15.40"), "EUR")));
+        // 10 % per stock; from 4 % yield a stock is high-yield, then 2.5 %. ALV yields 4.40 %, KO 3 %.
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "40", "currency", "EUR",
+                "limits", Map.of("maxStockPercent", "10", "maxHighYieldStockPercent", "2.5", "highYieldFromPercent", "4",
+                        "maxFundPercent", "12")));
+        var messages = new java.util.ArrayList<String>();
+        given(advisor.planBuys(any(), any())).willAnswer(inv -> {
+            InvestmentAdvisor.PlanChecker<?> checker = inv.getArgument(1);
+            var first = plan(new ToolInputs.PlannedBuy("KO", "2000", "Add to KO"), new ToolInputs.PlannedBuy("ALV.DE", "2900", "Euro income"));
+            for (var attempt : List.of(first,
+                    // the amounts the app gave back, but with a figure that is nowhere
+                    new ToolInputs.SubmitBuyPlan(List.of(new ToolInputs.PlannedBuy("KO", "2457.00", "Add to KO"),
+                            new ToolInputs.PlannedBuy("ALV.DE", "2450.00", "Euro income")), "KO ends at 14.79 % of everything."))) {
+                try {
+                    checker.check(attempt, "");
+                } catch (ToolException e) {
+                    messages.add(e.getMessage());
+                }
+            }
+            return checker.check(new ToolInputs.SubmitBuyPlan(List.of(new ToolInputs.PlannedBuy("KO", "2457.00", "Add to KO"),
+                    new ToolInputs.PlannedBuy("ALV.DE", "2450.00", "Euro income, capped at 2.5 %")),
+                    "KO goes from 6.54 % to 8.65 % of all portfolios."), "");
+        });
+
+        var r = send("POST", "/api/advisor/buy-plan", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true));
+
+        // ALV: (350 k) / (together after) <= 2.5 % -> 7 shares; the money freed goes to KO: 31 -> 39 shares.
+        assertThat(messages.get(0)).contains("ALV.DE: 8 → 7 shares").contains("above the 2.5 % limit for one high-yield stock")
+                .contains("KO: 31 → 39 shares (money freed by the limits)")
+                .contains("KO (stock): 39 shares, amount \"2457.00\" EUR; weight of all portfolios 6.54 % → 8.65 % (limit 10 %)");
+        assertThat(messages.get(1)).contains("not in any tool result or the app's figures: 14.79 %");
+        @SuppressWarnings("unchecked")
+        var buys = (List<Map<String, Object>>) r.get("buys");
+        assertThat(buys).extracting(x -> x.get("symbol"), x -> x.get("shares"), x -> x.get("weightNowPercent"),
+                        x -> x.get("weightAfterPercent"), x -> x.get("limitPercent"), x -> x.get("highYield"))
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("KO", "39", "6.54", "8.65", "10.00", false),
+                        org.assertj.core.groups.Tuple.tuple("ALV.DE", "7", "0.00", "2.42", "2.50", true));
+        @SuppressWarnings("unchecked")
+        var all = (Map<String, Object>) r.get("allPortfolios");
+        assertThat(all).containsEntry("currency", "EUR");
+    }
+
+    @Test
+    void percentagesInTheTextMustMatchANumberAtThePrecisionWritten() {
+        String evidence = "{\"weightPercent\":\"11.97\",\"limit\":12,\"yield\":\"4.3400\"}";
+        assertThat(BuyPlanService.unsupportedPercentages(
+                "Capped at 12 %, now 11.97% (about 12%), yield 4,34 % or 4.3 %.", evidence)).isEmpty();
+        assertThat(BuyPlanService.unsupportedPercentages("capped below 12 % but at 14.79 %, 4.4 %", evidence))
+                .containsExactly("14.79 %", "4.4 %");
     }
 
     @Test
