@@ -115,14 +115,15 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     static final String BUY_PLAN_SCOPE = """
 
             This request is a buy plan for this month, shown in the app as a table with your explanation under
-            it. The question gives the portfolio to buy in, the new cash and the loan room (the most that can be
-            borrowed on top of the cash while the loan-to-value stays at the user's target). The app computed
-            the loan room; never borrow more.
+            it. The question gives the portfolio to buy in, the new cash and the loan the user decided to take
+            (computed by the app so the loan-to-value stays at the user's target; never borrow more). How much to
+            invest is the user's decision; what to buy is yours.
             - Call get_all_portfolios first, then check every candidate with get_stock_info (and recent news
               with web_search when available). Prefer stocks that serve the goals, fit the investor profile and
               improve diversification across all portfolios (overlap, sectors, currencies).
-            - Spend the new cash. The loan room is a maximum, not a target: use it only when it serves the
-              goals, and say why (for example the dividend yield compared with the loan's interest rate).
+            - Spend the whole budget (cash and loan): the amounts must add up to at least 95 % of it. If you
+              think borrowing is unwise now (for example yields below the loan's interest rate), still make the
+              plan and say so clearly in the explanation; the user can untick borrowing.
             - Round amounts (e.g. "1500"); a stock's amount must buy at least one whole share.
             - Finish by calling submit_buy_plan. Text outside that tool is not shown to the user. If the app
               rejects the plan, fix what it says and call submit_buy_plan again.

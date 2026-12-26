@@ -385,7 +385,8 @@ class AdvisorApiIntegrationTest {
             InvestmentAdvisor.PlanChecker<?> checker = inv.getArgument(1);
             for (var bad : List.of(
                     plan(new ToolInputs.PlannedBuy("KO", "5000", "Too much")),
-                    plan(new ToolInputs.PlannedBuy("KO", "50", "Below one share")),
+                    plan(new ToolInputs.PlannedBuy("KO", "2000", "Not borrowing")),
+                    plan(new ToolInputs.PlannedBuy("KO", "50", "Below one share"), new ToolInputs.PlannedBuy("ALV.DE", "4800", "x")),
                     plan(new ToolInputs.PlannedBuy("KO", "100", "a"), new ToolInputs.PlannedBuy("ko", "100", "b")))) {
                 try {
                     checker.check(bad);
@@ -400,16 +401,18 @@ class AdvisorApiIntegrationTest {
 
         var r = send("POST", "/api/advisor/buy-plan", Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true));
 
-        assertThat(rejected).hasSize(3);
+        assertThat(rejected).hasSize(4);
         assertThat(rejected.get(0)).contains("above the budget of 4930.76 EUR");
-        assertThat(rejected.get(1)).contains("less than one share (63.0000 EUR)");
-        assertThat(rejected.get(2)).contains("KO is in the plan twice");
+        // Ticking "borrow" is the user's decision: at least 95 % of 4930.76 must be spent.
+        assertThat(rejected.get(1)).contains("at least 4684.22 EUR").contains("loan 1930.76");
+        assertThat(rejected.get(2)).contains("less than one share (63.0000 EUR)");
+        assertThat(rejected.get(3)).contains("KO is in the plan twice");
 
         var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
         verify(advisor).planBuys(captor.capture(), any());
         assertThat(captor.getValue().overall()).isTrue();
         assertThat(captor.getValue().question()).contains("New cash: 3000.00 EUR")
-                .contains("Loan room: up to 1930.76 EUR").contains("goes from 31.75 % to 35.00 %");
+                .contains("Loan: I decided to borrow 1930.76 EUR").contains("goes from 31.75 % to 35.00 %");
 
         @SuppressWarnings("unchecked")
         var buys = (List<Map<String, Object>>) r.get("buys");

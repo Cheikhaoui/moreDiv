@@ -34,6 +34,12 @@ class BuyPlanService {
     /** Without an explicit target, borrow up to the profile's maximum loan-to-value minus this many points. */
     static final BigDecimal DEFAULT_SAFETY_MARGIN = new BigDecimal("5");
 
+    /**
+     * A plan must spend at least this share of the budget. The budget is the user's decision (ticking "borrow"
+     * means borrow); the AI chooses what to buy, not how much to invest. The rest covers round amounts.
+     */
+    static final BigDecimal MIN_SHARE_OF_BUDGET = new BigDecimal("0.95");
+
     private final PortfolioSnapshots portfolios;
     private final AdvisorService advisorService;
     private final AdvisorTools tools;
@@ -123,8 +129,8 @@ class BuyPlanService {
                 .append(", base currency ").append(b.baseCurrency()).append(").\n")
                 .append("New cash: ").append(b.cash().toPlainString()).append(c).append(".\n");
         if (b.loanRoom().signum() > 0) {
-            sb.append("Loan room: up to ").append(b.loanRoom().toPlainString()).append(c)
-                    .append(" of new margin loan; with all of it the loan-to-value goes from ")
+            sb.append("Loan: I decided to borrow ").append(b.loanRoom().toPlainString()).append(c)
+                    .append(" on top of the cash; with all of it the loan-to-value goes from ")
                     .append(b.loanToValuePercent() == null ? "0" : b.loanToValuePercent().toPlainString())
                     .append(" % to ").append(b.loanToValueAtFullBudgetPercent().toPlainString())
                     .append(" % (my target is ").append(b.targetLoanToValuePercent().toPlainString()).append(" %).\n");
@@ -178,6 +184,14 @@ class BuyPlanService {
             throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", above the budget of "
                     + b.budget().toPlainString() + c + " (cash " + b.cash().toPlainString() + " + loan room "
                     + b.loanRoom().toPlainString() + "). Lower them.");
+        }
+        BigDecimal minimum = AdvisorCalculator.money(b.budget().multiply(MIN_SHARE_OF_BUDGET));
+        if (total.compareTo(minimum) < 0) {
+            throw new ToolException("The amounts add up to " + total.toPlainString() + c + ", but the user decided to "
+                    + "invest the whole budget of " + b.budget().toPlainString() + c + (b.loanRoom().signum() > 0
+                    ? " (cash " + b.cash().toPlainString() + " + loan " + b.loanRoom().toPlainString() + ")" : "")
+                    + ": the amounts must add up to at least " + minimum.toPlainString() + c + ". Raise them. "
+                    + "If you think borrowing is unwise, still spend the budget and say so in the explanation.");
         }
         var stocks = buys.stream().map(buy -> tools.priced(buy.symbol(), s.baseCurrency(), today)).toList();
         var items = new ArrayList<AdvisorCalculator.PlanItem>();
