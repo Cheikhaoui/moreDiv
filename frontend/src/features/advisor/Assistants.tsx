@@ -1,4 +1,3 @@
-import { Link } from 'react-router'
 import { useAdvisor, overallChat, portfolioChat, useOverallAdvisor } from './advisorApi'
 import { ChatWidget } from './ChatWidget'
 
@@ -18,12 +17,13 @@ const OVERALL_SUGGESTIONS = [
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** The chat window on a portfolio's page. Every question gets all of the portfolio's goals. */
+/** The chat window on a portfolio's page. Every question gets the profile and the goals that apply. */
 export function PortfolioAssistant({ portfolioId }: { portfolioId: number }) {
   const { data } = useAdvisor(portfolioId)
   if (!data) return null // the Goals section on the page shows loading and errors
 
   const goals = data.goals.length
+  const shared = data.goals.filter((g) => g.portfolioId === null).length
   return (
     <ChatWidget
       scope={portfolioChat(portfolioId)}
@@ -34,19 +34,19 @@ export function PortfolioAssistant({ portfolioId }: { portfolioId: number }) {
       waitingText="Looking at your portfolio and market data… up to a minute."
       context={goals === 0
         ? 'No goals yet: add one in the Goals section of this page.'
-        : `Uses your ${plural(goals, 'goal')}, live holdings, dividends and margin loan.`}
+        : `Uses your profile${data.profile ? '' : ' (not set)'} and ${plural(goals, 'goal')}`
+          + `${shared > 0 ? ` (${shared} for all portfolios)` : ''}, plus live holdings, dividends and loan.`}
       blocked={goals === 0 ? 'Add a goal on this page first, so the assistant knows what you want.' : null}
     />
   )
 }
 
-/** The chat window on the portfolios page: about all portfolios together, with each one's goals. */
+/** The chat window on the portfolios page: about all portfolios together, with the profile and every goal. */
 export function OverallAssistant() {
   const { data } = useOverallAdvisor()
   if (!data || data.portfolios.length === 0) return null
 
-  const goals = data.portfolios.reduce((n, p) => n + p.goals.length, 0)
-  const withoutGoals = data.portfolios.filter((p) => p.goals.length === 0)
+  const shared = data.goals.filter((g) => g.portfolioId === null).length
   return (
     <ChatWidget
       scope={overallChat}
@@ -55,23 +55,8 @@ export function OverallAssistant() {
       available={data.available}
       suggestions={OVERALL_SUGGESTIONS}
       waitingText="Looking at all your portfolios and market data… up to a minute."
-      context={
-        <>
-          {plural(data.portfolios.length, 'portfolio')} with {plural(goals, 'goal')}.
-          {withoutGoals.length > 0 && (
-            <>
-              {' '}No goals yet for{' '}
-              {withoutGoals.map((p, i) => (
-                <span key={p.portfolioId}>
-                  {i > 0 && ', '}
-                  <Link to={`/portfolios/${p.portfolioId}`} className="underline underline-offset-2">{p.name}</Link>
-                </span>
-              ))}
-              .
-            </>
-          )}
-        </>
-      }
+      context={`${plural(data.portfolios.length, 'portfolio')} · ${plural(data.goals.length, 'goal')}`
+        + ` (${shared} for all portfolios) · profile ${data.profile ? 'set' : 'not set'}`}
     />
   )
 }

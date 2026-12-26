@@ -4,28 +4,55 @@ import { portfolioKeys } from '@/features/portfolios/api'
 
 export type RiskTolerance = 'LOW' | 'MEDIUM' | 'HIGH'
 
-// Mirrors com.morediv.advisor.GoalResponse. Amounts in the portfolio's base currency.
+// Mirrors com.morediv.advisor.GoalResponse.
 export type Goal = {
   id: number
+  /** null: the goal is for all portfolios together */
+  portfolioId: number | null
   objective: string
   targetMonthlyIncome: string | null
+  /** currency of targetMonthlyIncome */
+  currency: string
   targetDate: string | null
-  monthlyContribution: string | null
-  riskTolerance: RiskTolerance
-  maxLoanToValuePercent: string | null
-  preferences: string | null
   updatedAt: string
 }
 
 // Mirrors com.morediv.advisor.GoalRequest.
 export type GoalInput = {
+  portfolioId: number | null
   objective: string
   targetMonthlyIncome?: string
+  currency: string
   targetDate?: string
-  monthlyContribution?: string
+}
+
+// Mirrors com.morediv.advisor.ProfileResponse: how the user invests, for every portfolio.
+export type Profile = {
+  riskTolerance: RiskTolerance
+  maxLoanToValuePercent: string | null
+  monthlyContribution: string | null
+  /** currency of monthlyContribution */
+  currency: string
+  preferences: string | null
+  updatedAt: string
+}
+
+// Mirrors com.morediv.advisor.ProfileRequest.
+export type ProfileInput = {
   riskTolerance: RiskTolerance
   maxLoanToValuePercent?: string
+  monthlyContribution?: string
+  currency: string
   preferences?: string
+}
+
+/** What the goal forms need to know about a portfolio. */
+export type PortfolioRef = { id: number; name: string; baseCurrency: string }
+
+/** The portfolio's currency, or for all portfolios the first portfolio's (EUR without portfolios). */
+export function currencyFor(portfolioId: number | null, portfolios: PortfolioRef[]) {
+  const p = portfolios.find((x) => x.id === portfolioId) ?? portfolios[0]
+  return p?.baseCurrency ?? 'EUR'
 }
 
 // Mirrors com.morediv.advisor.MessageResponse.
@@ -46,6 +73,8 @@ export type SessionMessages = { session: Session; messages: ChatMessage[] }
 export type AdvisorOverview = {
   /** false when the backend has no ANTHROPIC_API_KEY */
   available: boolean
+  profile: Profile | null
+  /** the goals that apply to this portfolio: those for all portfolios first, then its own */
   goals: Goal[]
   /** most recent first */
   sessions: Session[]
@@ -54,7 +83,10 @@ export type AdvisorOverview = {
 // Mirrors com.morediv.advisor.AdvisorService.OverallOverview.
 export type OverallOverview = {
   available: boolean
-  portfolios: { portfolioId: number; name: string; baseCurrency: string; goals: Goal[] }[]
+  profile: Profile | null
+  /** all of the user's goals */
+  goals: Goal[]
+  portfolios: PortfolioRef[]
   sessions: Session[]
 }
 
@@ -99,32 +131,42 @@ export function useSession(sessionId: number | null) {
   })
 }
 
-// ---- Goals ----------------------------------------------------------------------------------------------
+// ---- Profile and goals ----------------------------------------------------------------------------------
 
-/** Create (no id) or update a goal. The goals list and the overall assistant are refetched afterwards. */
-export function useSaveGoal(portfolioId: number) {
+/**
+ * Goals and the profile show up in every assistant overview (each portfolio's and the overall one), so after
+ * a change all of them are refetched. A predicate picks the queries to invalidate by their key.
+ */
+function invalidateOverviews(queryClient: ReturnType<typeof useQueryClient>) {
+  return queryClient.invalidateQueries({
+    predicate: (q) => q.queryKey.includes('advisor') && q.queryKey[1] !== 'session',
+  })
+}
+
+export function useSaveProfile() {
   const queryClient = useQueryClient()
-  const path = `/api/portfolios/${portfolioId}/advisor/goals`
+  return useMutation({
+    mutationFn: (input: ProfileInput) => apiPut<Profile>('/api/advisor/profile', input),
+    onSuccess: () => invalidateOverviews(queryClient),
+  })
+}
+
+/** Create (no id) or update a goal. */
+export function useSaveGoal() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, input }: { id?: number; input: GoalInput }) =>
-      id === undefined ? apiPost<Goal>(path, input) : apiPut<Goal>(`${path}/${id}`, input),
-    onSuccess: () => invalidateGoals(queryClient, portfolioId),
+      id === undefined ? apiPost<Goal>('/api/advisor/goals', input) : apiPut<Goal>(`/api/advisor/goals/${id}`, input),
+    onSuccess: () => invalidateOverviews(queryClient),
   })
 }
 
-export function useDeleteGoal(portfolioId: number) {
+export function useDeleteGoal() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (goalId: number) => apiDelete(`/api/portfolios/${portfolioId}/advisor/goals/${goalId}`),
-    onSuccess: () => invalidateGoals(queryClient, portfolioId),
+    mutationFn: (goalId: number) => apiDelete(`/api/advisor/goals/${goalId}`),
+    onSuccess: () => invalidateOverviews(queryClient),
   })
-}
-
-function invalidateGoals(queryClient: ReturnType<typeof useQueryClient>, portfolioId: number) {
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: portfolioAdvisorKey(portfolioId) }),
-    queryClient.invalidateQueries({ queryKey: overallChat.key }), // it lists every portfolio's goals
-  ])
 }
 
 // ---- Chats ----------------------------------------------------------------------------------------------
