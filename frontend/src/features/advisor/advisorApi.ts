@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 import { portfolioKeys } from '@/features/portfolios/api'
 
@@ -208,5 +208,108 @@ export function useDeleteSession(scope: ChatScope) {
       queryClient.setQueryData<WithSessions>(scope.key, (old) =>
         old && { ...old, sessions: old.sessions.filter((s) => s.id !== sessionId) })
     },
+  })
+}
+
+// ---- Buy plan -------------------------------------------------------------------------------------------
+
+// Mirrors com.morediv.advisor.BuyPlanRequest.
+export type BuyPlanInput = {
+  portfolioId: number
+  /** new money, in the portfolio's base currency */
+  cash: string
+  /** borrow on top of the cash, up to the target loan-to-value */
+  useMargin: boolean
+  /** empty: the profile's maximum minus 5 points */
+  targetLoanToValuePercent?: string
+}
+
+// Mirrors com.morediv.advisor.BuyPlanBudget: computed in Java, no AI.
+export type BuyPlanBudget = {
+  portfolioId: number
+  portfolioName: string
+  baseCurrency: string
+  marginEnabled: boolean
+  cash: string
+  useMargin: boolean
+  maxLoanToValuePercent: string | null
+  targetLoanToValuePercent: string | null
+  holdingsValue: string
+  loan: string | null
+  loanToValuePercent: string | null
+  loanAnnualRatePercent: string | null
+  /** the most that can be borrowed this month */
+  loanRoom: string
+  /** cash + loanRoom */
+  budget: string
+  loanToValueAtFullBudgetPercent: string | null
+  notes: string[]
+}
+
+// Mirrors com.morediv.advisor.BuyPlanResponse.Buy.
+export type PlannedBuy = {
+  symbol: string
+  name: string
+  shares: string
+  price: string
+  priceCurrency: string
+  priceInBase: string
+  cost: string
+  dividendYieldPercent: string | null
+  expectedMonthlyDividends: string
+  weightAfterPercent: string | null
+  reason: string
+}
+
+// Mirrors com.morediv.advisor.BuyPlanResponse.GoalImpact.
+export type GoalImpact = {
+  objective: string
+  appliesTo: string
+  targetMonthlyIncome: string
+  currency: string
+  incomeBefore: string | null
+  progressBeforePercent: string | null
+  incomeAfter: string | null
+  progressAfterPercent: string | null
+}
+
+// Mirrors com.morediv.advisor.BuyPlanResponse: every figure computed in Java; the AI chose and explained.
+export type BuyPlan = {
+  budget: BuyPlanBudget
+  buys: PlannedBuy[]
+  totalCost: string
+  cashUsed: string
+  loanUsed: string
+  cashLeft: string
+  loanAfter: string
+  loanToValueAfterPercent: string | null
+  extraAnnualInterest: string | null
+  addedAnnualDividends: string
+  addedMonthlyDividends: string
+  goals: GoalImpact[]
+  /** Markdown */
+  explanation: string
+  notes: string[]
+}
+
+/**
+ * The budget for the form, recomputed as the inputs change (null = inputs not valid yet: no request).
+ * The inputs are part of the query key, so each combination is cached on its own; keepPreviousData shows the
+ * last budget while the next one loads, instead of flashing empty.
+ */
+export function useBuyPlanBudget(input: BuyPlanInput | null) {
+  return useQuery({
+    queryKey: ['advisor', 'buy-plan-budget', input],
+    queryFn: () => apiPost<BuyPlanBudget>('/api/advisor/buy-plan/budget', input),
+    enabled: input !== null,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+}
+
+/** The plan itself: a paid AI call of up to a few minutes, so a mutation, run only on the button. Not saved. */
+export function useBuyPlan() {
+  return useMutation({
+    mutationFn: (input: BuyPlanInput) => apiPost<BuyPlan>('/api/advisor/buy-plan', input),
   })
 }

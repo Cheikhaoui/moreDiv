@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { cn } from '@/lib/utils'
 import { OverallAssistant } from '@/features/advisor/Assistants'
 import { AllGoalsSection } from '@/features/advisor/GoalsSection'
+import { BuyPlanSection } from '@/features/advisor/BuyPlanSection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -77,6 +78,7 @@ export function PortfoliosPage() {
         </Table>
       )}
 
+      <BuyPlanSection />
       <AllGoalsSection />
       <OverallAssistant />
     </div>
