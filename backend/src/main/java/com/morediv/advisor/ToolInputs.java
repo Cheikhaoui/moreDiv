@@ -18,7 +18,7 @@ final class ToolInputs {
     static final String GET_PORTFOLIO_DESCRIPTION = """
             The user's portfolio at live prices: every open holding (shares, cost, price, value, weight, gain,
             dividends received), totals in the base currency, margin loan, loan-to-value and how far prices can
-            fall, estimated dividend income from the last 12 months' dividends, and progress towards the
+            fall, estimated dividend income from the last 12 months' dividends, and progress towards each
             monthly income goal. Call it whenever the answer depends on the portfolio.""";
 
     @JsonTypeName("get_stock_info")
@@ -42,7 +42,8 @@ final class ToolInputs {
     @JsonClassDescription("""
             What buying a stock for an amount would do: whole shares bought, cost, money left, expected yearly
             dividends, the stock's weight afterwards, and (when paid with the margin loan) the new loan,
-            loan-to-value and yearly interest. Compares the result with the user's maximum loan-to-value goal.
+            loan-to-value and yearly interest. Compares the result with the strictest maximum loan-to-value
+            of the user.s goals.
             Fees are not included.""")
     record SimulatePurchase(
             @JsonPropertyDescription("Yahoo Finance symbol, e.g. KO")
@@ -67,8 +68,8 @@ final class ToolInputs {
     @JsonClassDescription("""
             What buying a stock for an amount in one of the portfolios would do: whole shares bought, cost, money
             left, expected yearly dividends, the stock's weight in that portfolio afterwards, and (when paid with
-            that portfolio's margin loan) the new loan, loan-to-value and yearly interest, compared with that
-            portfolio's maximum loan-to-value goal. Fees are not included.""")
+            that portfolio's margin loan) the new loan, loan-to-value and yearly interest, compared with the
+            strictest maximum loan-to-value of that portfolio.s goals. Fees are not included.""")
     record SimulatePurchaseInPortfolio(
             @JsonPropertyDescription("Id of the portfolio to buy in, from get_all_portfolios (portfolio.portfolioId)")
             long portfolioId,

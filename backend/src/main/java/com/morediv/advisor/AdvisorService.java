@@ -4,15 +4,22 @@ import com.morediv.auth.CurrentUser;
 import com.morediv.portfolio.PortfolioSnapshots;
 import com.morediv.shared.ApiErrors;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.function.Supplier;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Goals and chat. Sending a question is deliberately not @Transactional: the AI call takes seconds to a
- * minute and must not hold a DB connection. The question and the answer are saved together afterwards,
- * so a failed call leaves no unanswered question behind.
+ * Goals and chat sessions. Sending a question is deliberately not @Transactional: the AI call takes seconds
+ * to a minute and must not hold a DB connection. A new session, the question and the answer are saved
+ * together afterwards, so a failed call leaves no unanswered question or empty session behind.
+ *
+ * <p>Every question gets all goals of its portfolio(s), read fresh: a goal added or changed while a chat is
+ * open applies to the next question of that chat too.
  */
 @Service
 class AdvisorService {
@@ -22,116 +29,182 @@ class AdvisorService {
 
     private final PortfolioSnapshots portfolios;
     private final InvestmentGoalRepository goals;
+    private final AdvisorSessionRepository sessions;
     private final AdvisorMessageRepository messages;
     private final InvestmentAdvisor advisor;
     private final TransactionTemplate tx;
     private final CurrentUser currentUser;
 
-    AdvisorService(PortfolioSnapshots portfolios, InvestmentGoalRepository goals, AdvisorMessageRepository messages,
-                   InvestmentAdvisor advisor, TransactionTemplate tx, CurrentUser currentUser) {
-        this.currentUser = currentUser;
+    AdvisorService(PortfolioSnapshots portfolios, InvestmentGoalRepository goals, AdvisorSessionRepository sessions,
+                   AdvisorMessageRepository messages, InvestmentAdvisor advisor, TransactionTemplate tx,
+                   CurrentUser currentUser) {
         this.portfolios = portfolios;
         this.goals = goals;
+        this.sessions = sessions;
         this.messages = messages;
         this.advisor = advisor;
         this.tx = tx;
+        this.currentUser = currentUser;
     }
 
-    record Overview(boolean available, GoalResponse goals, List<MessageResponse> messages) {
+    // ---- Portfolio assistant -------------------------------------------------------------------------------
+
+    record Overview(boolean available, List<GoalResponse> goals, List<SessionResponse> sessions) {
     }
 
     @Transactional(readOnly = true)
     Overview overview(long portfolioId) {
         portfolios.requireOwned(portfolioId);
-        return new Overview(advisor.available(),
-                goals.findByPortfolioId(portfolioId).map(GoalResponse::from).orElse(null),
-                messages.findByPortfolioIdOrderByIdAsc(portfolioId).stream().map(MessageResponse::from).toList());
+        return new Overview(advisor.available(), goalsOf(portfolioId),
+                sessions.findByPortfolioIdOrderByUpdatedAtDesc(portfolioId).stream().map(SessionResponse::from).toList());
     }
 
     @Transactional
-    GoalResponse saveGoals(long portfolioId, GoalRequest r) {
+    GoalResponse addGoal(long portfolioId, GoalRequest r) {
         portfolios.requireOwned(portfolioId);
-        var goal = goals.findByPortfolioId(portfolioId).orElseGet(() -> new InvestmentGoal(portfolioId));
+        return save(new InvestmentGoal(portfolioId), r);
+    }
+
+    @Transactional
+    GoalResponse updateGoal(long portfolioId, long goalId, GoalRequest r) {
+        portfolios.requireOwned(portfolioId);
+        return save(goals.findByIdAndPortfolioId(goalId, portfolioId).orElseThrow(notFound("Goal")), r);
+    }
+
+    @Transactional
+    void deleteGoal(long portfolioId, long goalId) {
+        portfolios.requireOwned(portfolioId);
+        goals.delete(goals.findByIdAndPortfolioId(goalId, portfolioId).orElseThrow(notFound("Goal")));
+    }
+
+    private GoalResponse save(InvestmentGoal goal, GoalRequest r) {
         goal.update(r.objective().strip(), r.targetMonthlyIncome(), r.targetDate(), r.monthlyContribution(),
                 r.riskTolerance(), r.maxLoanToValuePercent(),
                 r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip());
         return GoalResponse.from(goals.saveAndFlush(goal));
     }
 
-    /** The question and the answer, as saved. */
-    List<MessageResponse> ask(long portfolioId, String question) {
+    /** Starts a new chat about one portfolio with its first question. */
+    SessionMessages startPortfolioSession(long portfolioId, String question) {
         var conversation = tx.execute(status -> {
-            String base = portfolios.baseCurrency(portfolioId); // also checks ownership
-            var goal = goals.findByPortfolioId(portfolioId).map(GoalResponse::from)
-                    .orElseThrow(() -> ApiErrors.invalid("content", "Set your goals first, so the assistant knows what you want."));
-            var history = turns(messages.findTop20ByPortfolioIdOrderByIdDesc(portfolioId));
-            var context = new InvestmentAdvisor.PortfolioContext(portfolioId, portfolios.snapshotName(portfolioId), base, goal);
-            return new InvestmentAdvisor.Conversation(List.of(context), false, history, question.strip(), LocalDate.now());
+            var context = portfolioContext(portfolioId); // also checks ownership
+            if (context.goals().isEmpty()) {
+                throw ApiErrors.invalid("content", "Add a goal first, so the assistant knows what you want.");
+            }
+            return new InvestmentAdvisor.Conversation(List.of(context), false, List.of(), question.strip(), LocalDate.now());
         });
-        return answerAndSave(conversation, portfolioId);
+        return answerAndSave(conversation, null, portfolioId);
     }
 
-    // ---- Overall chat: all of the user's portfolios -------------------------------------------------------
+    // ---- Overall assistant: all of the user's portfolios ----------------------------------------------------
 
-    record PortfolioGoals(long portfolioId, String name, String baseCurrency, GoalResponse goals) {
+    record PortfolioGoals(long portfolioId, String name, String baseCurrency, List<GoalResponse> goals) {
     }
 
-    record OverallOverview(boolean available, List<PortfolioGoals> portfolios, List<MessageResponse> messages) {
+    record OverallOverview(boolean available, List<PortfolioGoals> portfolios, List<SessionResponse> sessions) {
     }
 
     @Transactional(readOnly = true)
     OverallOverview overallOverview() {
-        var contexts = contexts();
         return new OverallOverview(advisor.available(),
-                contexts.stream().map(c -> new PortfolioGoals(c.portfolioId(), c.name(), c.baseCurrency(), c.goals())).toList(),
-                messages.findByUserIdAndPortfolioIdIsNullOrderByIdAsc(currentUser.id()).stream()
-                        .map(MessageResponse::from).toList());
+                allContexts().stream().map(c -> new PortfolioGoals(c.portfolioId(), c.name(), c.baseCurrency(), c.goals())).toList(),
+                sessions.findByUserIdAndPortfolioIdIsNullOrderByUpdatedAtDesc(currentUser.id()).stream()
+                        .map(SessionResponse::from).toList());
     }
 
-    List<MessageResponse> askOverall(String question) {
+    /** Starts a new chat about all portfolios with its first question. */
+    SessionMessages startOverallSession(String question) {
+        var conversation = tx.execute(status -> overallConversation(List.of(), question));
+        return answerAndSave(conversation, null, null);
+    }
+
+    // ---- Sessions (both kinds) ----------------------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    SessionMessages session(long sessionId) {
+        var session = ownSession(sessionId);
+        return new SessionMessages(SessionResponse.from(session),
+                messages.findBySessionIdOrderByIdAsc(sessionId).stream().map(MessageResponse::from).toList());
+    }
+
+    /** A follow-up question in an existing chat: the last {@value #HISTORY} messages go along as context. */
+    SessionMessages ask(long sessionId, String question) {
         var conversation = tx.execute(status -> {
-            var contexts = contexts();
-            if (contexts.isEmpty()) {
-                throw ApiErrors.invalid("content", "Create a portfolio first.");
+            var session = ownSession(sessionId);
+            var history = messages.findTop20BySessionIdOrderByIdDesc(sessionId).reversed().stream()
+                    .map(m -> new InvestmentAdvisor.Turn(m.getRole(), m.getContent())).toList();
+            if (session.getPortfolioId() == null) {
+                return overallConversation(history, question);
             }
-            var history = turns(messages.findTop20ByUserIdAndPortfolioIdIsNullOrderByIdDesc(currentUser.id()));
-            return new InvestmentAdvisor.Conversation(contexts, true, history, question.strip(), LocalDate.now());
+            return new InvestmentAdvisor.Conversation(List.of(portfolioContext(session.getPortfolioId())), false,
+                    history, question.strip(), LocalDate.now());
         });
-        return answerAndSave(conversation, null);
+        return answerAndSave(conversation, sessionId, null);
     }
 
     @Transactional
-    void clearOverall() {
-        messages.deleteOverall(currentUser.id());
+    void deleteSession(long sessionId) {
+        sessions.delete(ownSession(sessionId)); // its messages go with it (ON DELETE CASCADE)
     }
 
-    private List<InvestmentAdvisor.PortfolioContext> contexts() {
+    // ---- helpers ------------------------------------------------------------------------------------------
+
+    private AdvisorSession ownSession(long sessionId) {
+        return sessions.findByIdAndUserId(sessionId, currentUser.id()).orElseThrow(notFound("Chat"));
+    }
+
+    private InvestmentAdvisor.PortfolioContext portfolioContext(long portfolioId) {
+        String base = portfolios.baseCurrency(portfolioId); // also checks ownership
+        return new InvestmentAdvisor.PortfolioContext(portfolioId, portfolios.snapshotName(portfolioId), base,
+                goalsOf(portfolioId));
+    }
+
+    private InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
+        var contexts = allContexts();
+        if (contexts.isEmpty()) {
+            throw ApiErrors.invalid("content", "Create a portfolio first.");
+        }
+        return new InvestmentAdvisor.Conversation(contexts, true, history, question.strip(), LocalDate.now());
+    }
+
+    private List<GoalResponse> goalsOf(long portfolioId) {
+        return goals.findByPortfolioIdOrderByIdAsc(portfolioId).stream().map(GoalResponse::from).toList();
+    }
+
+    private List<InvestmentAdvisor.PortfolioContext> allContexts() {
         var refs = portfolios.list();
-        var goalsById = new java.util.HashMap<Long, GoalResponse>();
-        goals.findByPortfolioIdIn(refs.stream().map(PortfolioSnapshots.PortfolioRef::id).toList())
-                .forEach(g -> goalsById.put(g.getPortfolioId(), GoalResponse.from(g)));
+        var goalsById = new HashMap<Long, List<GoalResponse>>();
+        goals.findByPortfolioIdInOrderByIdAsc(refs.stream().map(PortfolioSnapshots.PortfolioRef::id).toList())
+                .forEach(g -> goalsById.computeIfAbsent(g.getPortfolioId(), k -> new java.util.ArrayList<>())
+                        .add(GoalResponse.from(g)));
         return refs.stream()
-                .map(r -> new InvestmentAdvisor.PortfolioContext(r.id(), r.name(), r.baseCurrency(), goalsById.get(r.id())))
+                .map(r -> new InvestmentAdvisor.PortfolioContext(r.id(), r.name(), r.baseCurrency(),
+                        goalsById.getOrDefault(r.id(), List.of())))
                 .toList();
     }
 
-    private static List<InvestmentAdvisor.Turn> turns(List<AdvisorMessage> newestFirst) {
-        return newestFirst.reversed().stream().map(m -> new InvestmentAdvisor.Turn(m.getRole(), m.getContent())).toList();
-    }
-
-    /** Calls the AI outside any DB transaction, then saves the question and answer together. */
-    private List<MessageResponse> answerAndSave(InvestmentAdvisor.Conversation conversation, Long portfolioId) {
+    /**
+     * Calls the AI outside any DB transaction, then saves the question and answer together, in the given
+     * session or, when {@code sessionId} is null, in a new one (of {@code portfolioId}, null = overall).
+     */
+    private SessionMessages answerAndSave(InvestmentAdvisor.Conversation conversation, Long sessionId, Long portfolioId) {
         String answer = advisor.reply(conversation);
         long userId = currentUser.id();
-        return tx.execute(status -> messages.saveAllAndFlush(List.of(
-                        new AdvisorMessage(userId, portfolioId, AdvisorMessage.Role.USER, conversation.question()),
-                        new AdvisorMessage(userId, portfolioId, AdvisorMessage.Role.ASSISTANT, answer)))
-                .stream().map(MessageResponse::from).toList());
+        return tx.execute(status -> {
+            AdvisorSession session = sessionId == null
+                    ? new AdvisorSession(userId, portfolioId, conversation.question())
+                    // Deleted while the AI was answering: nothing to add the answer to.
+                    : sessions.findByIdAndUserId(sessionId, userId).orElseThrow(notFound("Chat"));
+            session.touch();
+            session = sessions.saveAndFlush(session);
+            var saved = messages.saveAllAndFlush(List.of(
+                    new AdvisorMessage(session.getId(), AdvisorMessage.Role.USER, conversation.question()),
+                    new AdvisorMessage(session.getId(), AdvisorMessage.Role.ASSISTANT, answer)));
+            return new SessionMessages(SessionResponse.from(session), saved.stream().map(MessageResponse::from).toList());
+        });
     }
 
-    @Transactional
-    void clear(long portfolioId) {
-        portfolios.requireOwned(portfolioId);
-        messages.deleteByPortfolio(portfolioId);
+    private static Supplier<ResponseStatusException> notFound(String what) {
+        return () -> new ResponseStatusException(HttpStatus.NOT_FOUND, what + " not found");
     }
 }

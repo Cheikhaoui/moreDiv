@@ -11,7 +11,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import org.hibernate.annotations.CreationTimestamp;
 
-/** One visible chat message. Immutable once saved. */
+/** One visible chat message of a session. Immutable once saved. */
 @Entity
 @Table(name = "advisor_message")
 class AdvisorMessage {
@@ -22,12 +22,8 @@ class AdvisorMessage {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "user_id", nullable = false, updatable = false)
-    private long userId;
-
-    /** null for the overall chat about all of the user's portfolios. */
-    @Column(name = "portfolio_id", updatable = false)
-    private Long portfolioId;
+    @Column(name = "session_id", nullable = false, updatable = false)
+    private long sessionId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 10)
@@ -43,9 +39,8 @@ class AdvisorMessage {
     protected AdvisorMessage() {
     }
 
-    AdvisorMessage(long userId, Long portfolioId, Role role, String content) {
-        this.userId = userId;
-        this.portfolioId = portfolioId;
+    AdvisorMessage(long sessionId, Role role, String content) {
+        this.sessionId = sessionId;
         this.role = role;
         this.content = content;
     }

@@ -44,13 +44,17 @@ class AdvisorTools {
      * @param dividendIncome                  per holding, from the last 12 months' dividends per share
      * @param estimatedAnnualDividendIncome   sum of dividendIncome, base currency, gross (before withholding tax)
      * @param dividendYieldOnValuePercent     estimatedAnnualDividendIncome / holdingsValue
-     * @param goalProgressPercent             estimated monthly income / goal monthly income
+     * @param incomeGoals                     progress of each goal that has a target monthly income
+     * @param goalMaxLoanToValuePercent       the strictest maximum loan-to-value of all goals
      */
     record PortfolioReport(PortfolioSnapshot portfolio, List<PositionIncome> dividendIncome,
                            BigDecimal estimatedAnnualDividendIncome, BigDecimal estimatedMonthlyDividendIncome,
-                           BigDecimal dividendYieldOnValuePercent, BigDecimal goalMonthlyIncome,
-                           BigDecimal goalProgressPercent, BigDecimal goalMaxLoanToValuePercent,
-                           Boolean loanToValueAboveGoalMax, List<String> notes) {
+                           BigDecimal dividendYieldOnValuePercent, List<IncomeGoalProgress> incomeGoals,
+                           BigDecimal goalMaxLoanToValuePercent, Boolean loanToValueAboveGoalMax, List<String> notes) {
+    }
+
+    /** @param progressPercent estimated monthly income / targetMonthlyIncome */
+    record IncomeGoalProgress(String objective, BigDecimal targetMonthlyIncome, BigDecimal progressPercent) {
     }
 
     /** Money per share in the holding's currency; income in the base currency. */
@@ -59,7 +63,7 @@ class AdvisorTools {
                           BigDecimal estimatedAnnualIncomeInBase) {
     }
 
-    PortfolioReport portfolio(long portfolioId, GoalResponse goals, LocalDate today) {
+    PortfolioReport portfolio(long portfolioId, List<GoalResponse> goals, LocalDate today) {
         PortfolioSnapshot s = portfolios.snapshot(portfolioId);
         var notes = new ArrayList<String>();
 
@@ -77,8 +81,11 @@ class AdvisorTools {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         annual = AdvisorCalculator.money(annual);
         BigDecimal monthly = AdvisorCalculator.monthly(annual);
-        BigDecimal target = goals == null ? null : goals.targetMonthlyIncome();
-        BigDecimal maxLtv = goals == null ? null : goals.maxLoanToValuePercent();
+        var incomeGoals = goals.stream().filter(g -> g.targetMonthlyIncome() != null)
+                .map(g -> new IncomeGoalProgress(g.objective(), g.targetMonthlyIncome(),
+                        AdvisorCalculator.percent(monthly, g.targetMonthlyIncome())))
+                .toList();
+        BigDecimal maxLtv = strictestMaxLoanToValue(goals);
         Boolean aboveMax = maxLtv == null || s.loanToValuePercent() == null
                 ? null : s.loanToValuePercent().compareTo(maxLtv) > 0;
         if (s.holdingsNotValued() > 0) {
@@ -87,7 +94,7 @@ class AdvisorTools {
         notes.add("Dividend income is gross (before withholding tax) and assumes the last 12 months' dividends repeat.");
 
         return new PortfolioReport(s, incomes, annual, monthly, AdvisorCalculator.percent(annual, s.holdingsValue()),
-                target, AdvisorCalculator.percent(monthly, target), maxLtv, aboveMax, List.copyOf(notes));
+                incomeGoals, maxLtv, aboveMax, List.copyOf(notes));
     }
 
     private PositionIncome income(PortfolioSnapshot.Position p, LocalDate today, List<String> notes) {
@@ -209,7 +216,7 @@ class AdvisorTools {
                           Boolean exceedsGoalMaxLoanToValue, List<String> notes) {
     }
 
-    PurchaseReport simulatePurchase(long portfolioId, GoalResponse goals, String symbol, String amountText,
+    PurchaseReport simulatePurchase(long portfolioId, List<GoalResponse> goals, String symbol, String amountText,
                                     boolean fundedWithLoan, LocalDate today) {
         BigDecimal amount;
         try {
@@ -255,7 +262,7 @@ class AdvisorTools {
 
         var result = AdvisorCalculator.purchase(amount, price.amount(), rate, perShare, s.holdingsValue(), currentValue,
                 s.loan(), fundedWithLoan, s.loanAnnualRatePercent());
-        BigDecimal maxLtv = goals == null ? null : goals.maxLoanToValuePercent();
+        BigDecimal maxLtv = strictestMaxLoanToValue(goals);
         Boolean exceeds = maxLtv == null || result.loanToValueAfterPercent() == null
                 ? null : result.loanToValueAfterPercent().compareTo(maxLtv) > 0;
         return new PurchaseReport(q.symbol(), q.name(), s.baseCurrency(), amount, price.amount(), price.currency(), rate,
@@ -263,6 +270,12 @@ class AdvisorTools {
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------
+
+    /** With several goals, the lowest maximum loan-to-value is the one to respect; null if no goal sets one. */
+    static BigDecimal strictestMaxLoanToValue(List<GoalResponse> goals) {
+        return goals.stream().map(GoalResponse::maxLoanToValuePercent).filter(v -> v != null)
+                .min(BigDecimal::compareTo).orElse(null);
+    }
 
     /** London quotes and dividends are in pence ("GBp"); everything the tools return is in pounds. */
     record Price(BigDecimal amount, String currency) {

@@ -25,9 +25,12 @@ import tools.jackson.databind.json.JsonMapper;
 /** No network: checks the request we would send and how tool calls are answered. */
 class ClaudeInvestmentAdvisorTest {
 
-    private static final GoalResponse GOALS = new GoalResponse("Live off dividends by 2040", new BigDecimal("1500.0000"),
+    private static final GoalResponse INCOME = new GoalResponse(1, "Live off dividends by 2040", new BigDecimal("1500.0000"),
             LocalDate.of(2040, 1, 1), new BigDecimal("500.0000"), RiskTolerance.LOW, new BigDecimal("20.00"),
             "No tobacco or weapons", Instant.now());
+    private static final GoalResponse HOUSE = new GoalResponse(2, "Keep 20000 EUR available for a house in 2028",
+            null, LocalDate.of(2028, 6, 1), null, RiskTolerance.LOW, null, null, Instant.now());
+    private static final List<GoalResponse> GOALS = List.of(INCOME, HOUSE);
 
     private final AdvisorTools tools = mock(AdvisorTools.class);
     private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build(), true, "");
@@ -49,7 +52,10 @@ class ClaudeInvestmentAdvisorTest {
                 .contains("Today is 2026-11-22")
                 .contains("Target monthly dividend income: 1500.0000 EUR")
                 .contains("Maximum loan-to-value: 20.00 %")
-                .contains("Preferences and exclusions: No tobacco or weapons");
+                .contains("Preferences and exclusions: No tobacco or weapons")
+                .contains("<goal number=\"1\">\nObjective: Live off dividends by 2040")
+                .contains("<goal number=\"2\">\nObjective: Keep 20000 EUR available for a house in 2028")
+                .contains("several goals");
     }
 
     @Test
@@ -152,7 +158,7 @@ class ClaudeInvestmentAdvisorTest {
     private static InvestmentAdvisor.Conversation overall() {
         return new InvestmentAdvisor.Conversation(List.of(
                 new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", GOALS),
-                new InvestmentAdvisor.PortfolioContext(2, "US", "USD", null)),
+                new InvestmentAdvisor.PortfolioContext(2, "US", "USD", List.of())),
                 true, List.of(), "Compare my portfolios", LocalDate.of(2026, 11, 22));
     }
 

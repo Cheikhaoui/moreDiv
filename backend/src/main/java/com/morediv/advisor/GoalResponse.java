@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 record GoalResponse(
+        long id,
         String objective,
         BigDecimal targetMonthlyIncome,
         LocalDate targetDate,
@@ -15,7 +16,7 @@ record GoalResponse(
         Instant updatedAt) {
 
     static GoalResponse from(InvestmentGoal g) {
-        return new GoalResponse(g.getObjective(), g.getTargetMonthlyIncome(), g.getTargetDate(),
+        return new GoalResponse(g.getId(), g.getObjective(), g.getTargetMonthlyIncome(), g.getTargetDate(),
                 g.getMonthlyContribution(), g.getRiskTolerance(), g.getMaxLoanToValue(), g.getPreferences(),
                 g.getUpdatedAt());
     }

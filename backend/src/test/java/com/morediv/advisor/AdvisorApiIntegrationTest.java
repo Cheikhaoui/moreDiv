@@ -71,24 +71,29 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
-    void goalsAreStoredAndReturnedInTheOverview() {
-        assertThat(get(base + "/advisor")).containsEntry("available", true).containsEntry("goals", null)
-                .containsEntry("messages", List.of());
+    void severalGoalsCanBeAddedEditedAndDeleted() {
+        assertThat(get(base + "/advisor")).containsEntry("available", true).containsEntry("goals", List.of())
+                .containsEntry("sessions", List.of());
 
-        send("PUT", base + "/advisor/goals", goals());
+        var income = send("POST", base + "/advisor/goals", goals());
+        send("POST", base + "/advisor/goals", Map.of("objective", "Keep cash for a house", "riskTolerance", "LOW"));
+        long incomeId = ((Number) income.get("id")).longValue();
+        send("PUT", base + "/advisor/goals/" + incomeId, Map.of("objective", "1500 EUR per month",
+                "targetMonthlyIncome", "1500", "riskTolerance", "HIGH"));
 
-        @SuppressWarnings("unchecked")
-        var g = (Map<String, Object>) get(base + "/advisor").get("goals");
-        assertThat(g).containsEntry("objective", "1000 EUR per month in dividends")
-                .containsEntry("targetMonthlyIncome", "1000.0000")
-                .containsEntry("riskTolerance", "MEDIUM")
-                .containsEntry("maxLoanToValuePercent", "25.00")
-                .containsEntry("preferences", "No tobacco");
+        var g = goalsOf(get(base + "/advisor"));
+        assertThat(g).extracting(x -> x.get("objective")).containsExactly("1500 EUR per month", "Keep cash for a house");
+        assertThat(g.getFirst()).containsEntry("targetMonthlyIncome", "1500.0000").containsEntry("riskTolerance", "HIGH")
+                .containsEntry("maxLoanToValuePercent", null);
+
+        client.delete().uri(base + "/advisor/goals/" + incomeId).exchange().expectStatus().isNoContent();
+        assertThat(goalsOf(get(base + "/advisor"))).extracting(x -> x.get("objective")).containsExactly("Keep cash for a house");
+        client.delete().uri(base + "/advisor/goals/" + incomeId).exchange().expectStatus().isNotFound();
     }
 
     @Test
     void invalidGoalsAreRejected() {
-        client.put().uri(base + "/advisor/goals").contentType(MediaType.APPLICATION_JSON)
+        client.post().uri(base + "/advisor/goals").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("objective", " ", "maxLoanToValuePercent", "150"))
                 .exchange().expectStatus().isBadRequest()
                 .expectBody().jsonPath("$.errors.objective").exists()
@@ -97,51 +102,71 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
-    void askingNeedsGoalsFirstAndDoesNotCallTheAi() {
-        client.post().uri(base + "/advisor/messages").contentType(MediaType.APPLICATION_JSON)
+    void askingNeedsAGoalFirstAndDoesNotCallTheAi() {
+        client.post().uri(base + "/advisor/sessions").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("content", "What should I buy?"))
                 .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         verify(advisor, never()).reply(any());
     }
 
     @Test
-    void questionsAndAnswersAreSavedAndSentAsHistory() {
-        send("PUT", base + "/advisor/goals", goals());
-        given(advisor.reply(any())).willReturn("First answer", "Second answer");
+    void eachSessionHasItsOwnHistoryAndAlwaysAllGoals() {
+        send("POST", base + "/advisor/goals", goals());
+        given(advisor.reply(any())).willReturn("First answer", "Second answer", "Other chat answer");
 
-        var saved = sendList(base + "/advisor/messages", Map.of("content", "  How is my portfolio?  "));
-        sendList(base + "/advisor/messages", Map.of("content", "And what to buy?"));
+        var started = send("POST", base + "/advisor/sessions", Map.of("content", "  How is my portfolio?  "));
+        long sessionId = sessionIdOf(started);
+        // A goal added during the chat is used from the next question on.
+        send("POST", base + "/advisor/goals", Map.of("objective", "Keep cash for a house", "riskTolerance", "LOW"));
+        var followUp = send("POST", "/api/advisor/sessions/" + sessionId + "/messages", Map.of("content", "And what to buy?"));
+        send("POST", base + "/advisor/sessions", Map.of("content", "A new chat"));
 
-        assertThat(saved).extracting(m -> m.get("role"), m -> m.get("content"))
+        @SuppressWarnings("unchecked")
+        var savedFirst = (List<Map<String, Object>>) started.get("messages");
+        assertThat(savedFirst).extracting(m -> m.get("role"), m -> m.get("content"))
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("USER", "How is my portfolio?"),
                         org.assertj.core.groups.Tuple.tuple("ASSISTANT", "First answer"));
+        assertThat(sessionIdOf(followUp)).isEqualTo(sessionId);
+
         var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
-        verify(advisor, org.mockito.Mockito.times(2)).reply(captor.capture());
+        verify(advisor, org.mockito.Mockito.times(3)).reply(captor.capture());
         var second = captor.getAllValues().get(1);
         assertThat(second.question()).isEqualTo("And what to buy?");
         assertThat(second.overall()).isFalse();
         assertThat(second.single().name()).isEqualTo("Main");
-        assertThat(second.single().baseCurrency()).isEqualTo("EUR");
-        assertThat(second.single().goals().objective()).isEqualTo("1000 EUR per month in dividends");
+        assertThat(second.single().goals()).extracting(GoalResponse::objective)
+                .containsExactly("1000 EUR per month in dividends", "Keep cash for a house");
         assertThat(second.history()).containsExactly(
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.USER, "How is my portfolio?"),
                 new InvestmentAdvisor.Turn(AdvisorMessage.Role.ASSISTANT, "First answer"));
+        assertThat(captor.getAllValues().get(2).history()).isEmpty(); // a new chat starts empty
 
-        assertThat((List<?>) get(base + "/advisor").get("messages")).hasSize(4);
-        client.delete().uri(base + "/advisor/messages").exchange().expectStatus().isNoContent();
-        assertThat((List<?>) get(base + "/advisor").get("messages")).isEmpty();
+        // Most recent chat first, titled after its first question.
+        assertThat(sessionsOf(get(base + "/advisor"))).extracting(x -> x.get("title"))
+                .containsExactly("A new chat", "How is my portfolio?");
+        assertThat((List<?>) get("/api/advisor/sessions/" + sessionId).get("messages")).hasSize(4);
+
+        client.delete().uri("/api/advisor/sessions/" + sessionId).exchange().expectStatus().isNoContent();
+        assertThat(sessionsOf(get(base + "/advisor"))).extracting(x -> x.get("title")).containsExactly("A new chat");
+        client.get().uri("/api/advisor/sessions/" + sessionId).exchange().expectStatus().isNotFound();
     }
 
     @Test
     void aFailedAnswerSavesNothing() {
-        send("PUT", base + "/advisor/goals", goals());
+        send("POST", base + "/advisor/goals", goals());
         willThrow(new AdvisorException(HttpStatus.SERVICE_UNAVAILABLE, "AI down", null)).given(advisor).reply(any());
 
-        client.post().uri(base + "/advisor/messages").contentType(MediaType.APPLICATION_JSON)
+        client.post().uri(base + "/advisor/sessions").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("content", "Hello"))
                 .exchange().expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
                 .expectBody().jsonPath("$.detail").isEqualTo("AI down");
-        assertThat((List<?>) get(base + "/advisor").get("messages")).isEmpty();
+        assertThat(sessionsOf(get(base + "/advisor"))).isEmpty();
+    }
+
+    @Test
+    void longFirstQuestionsAreShortenedForTheTitle() {
+        assertThat(AdvisorSession.title("  Is my\n\nportfolio ok?  ")).isEqualTo("Is my portfolio ok?");
+        assertThat(AdvisorSession.title("x".repeat(200))).hasSize(AdvisorSession.TITLE_LENGTH).endsWith("…");
     }
 
     @Test
@@ -163,7 +188,9 @@ class AdvisorApiIntegrationTest {
         assertThat(ko.yieldOnCostPercent()).isEqualTo("3.50");
         assertThat(report.estimatedAnnualDividendIncome()).isEqualTo("189.00");
         assertThat(report.estimatedMonthlyDividendIncome()).isEqualTo("15.75");
-        assertThat(report.goalProgressPercent()).isEqualTo("1.58"); // 15.75 / 1000
+        assertThat(report.incomeGoals()).singleElement()           // only "Income" has a target
+                .satisfies(g -> assertThat(g.progressPercent()).isEqualTo("1.58")); // 15.75 / 1000
+        assertThat(report.goalMaxLoanToValuePercent()).isEqualByComparingTo("25"); // the stricter of 40 and 25
         assertThat(report.loanToValueAboveGoalMax()).isTrue();     // 31.75 % > 25 %
     }
 
@@ -202,33 +229,31 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
-    void overallChatSeesAllPortfoliosAndKeepsItsOwnHistory() {
-        send("PUT", base + "/advisor/goals", goals());
-        var us = send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD", "marginEnabled", false));
-        given(advisor.reply(any())).willReturn("Portfolio answer", "Overall answer");
-        sendList(base + "/advisor/messages", Map.of("content", "About Main"));
+    void overallChatSeesAllPortfoliosAndKeepsItsOwnSessions() {
+        send("POST", base + "/advisor/goals", goals());
+        send("POST", "/api/portfolios", Map.of("name", "US", "baseCurrency", "USD", "marginEnabled", false));
+        given(advisor.reply(any())).willReturn("Portfolio answer", "Overall answer", "Overall follow-up");
+        send("POST", base + "/advisor/sessions", Map.of("content", "About Main"));
 
-        var saved = sendList("/api/advisor/messages", Map.of("content", "Compare both"));
+        var started = send("POST", "/api/advisor/sessions", Map.of("content", "Compare both"));
+        send("POST", "/api/advisor/sessions/" + sessionIdOf(started) + "/messages", Map.of("content", "And now?"));
 
-        assertThat(saved).extracting(m -> m.get("content")).containsExactly("Compare both", "Overall answer");
         var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
-        verify(advisor, org.mockito.Mockito.times(2)).reply(captor.capture());
+        verify(advisor, org.mockito.Mockito.times(3)).reply(captor.capture());
         var overall = captor.getAllValues().get(1);
         assertThat(overall.overall()).isTrue();
         assertThat(overall.history()).isEmpty(); // the portfolio chat is separate
         assertThat(overall.portfolios()).extracting(InvestmentAdvisor.PortfolioContext::name).containsExactly("Main", "US");
-        assertThat(overall.portfolios().get(0).goals()).isNotNull();
-        assertThat(overall.portfolios().get(1).goals()).isNull();
+        assertThat(overall.portfolios().get(0).goals()).hasSize(1);
+        assertThat(overall.portfolios().get(1).goals()).isEmpty();
+        var followUp = captor.getAllValues().get(2);
+        assertThat(followUp.overall()).isTrue();
+        assertThat(followUp.history()).hasSize(2);
 
         var overview = get("/api/advisor");
         assertThat((List<?>) overview.get("portfolios")).hasSize(2);
-        assertThat((List<?>) overview.get("messages")).hasSize(2);
-        assertThat((List<?>) get(base + "/advisor").get("messages")).hasSize(2);
-
-        client.delete().uri("/api/advisor/messages").exchange().expectStatus().isNoContent();
-        assertThat((List<?>) get("/api/advisor").get("messages")).isEmpty();
-        assertThat((List<?>) get(base + "/advisor").get("messages")).hasSize(2); // portfolio chat kept
-        assertThat(us).containsKey("id");
+        assertThat(sessionsOf(overview)).extracting(x -> x.get("title")).containsExactly("Compare both");
+        assertThat(sessionsOf(get(base + "/advisor"))).extracting(x -> x.get("title")).containsExactly("About Main");
     }
 
     @Test
@@ -245,8 +270,8 @@ class AdvisorApiIntegrationTest {
 
         var report = tools.allPortfolios(List.of(
                 new InvestmentAdvisor.PortfolioContext(portfolioId, "Main", "EUR", goal()),
-                new InvestmentAdvisor.PortfolioContext(((Number) eurMain.get("id")).longValue(), "Another EUR", "EUR", null),
-                new InvestmentAdvisor.PortfolioContext(usId, "US", "USD", null)), TODAY);
+                new InvestmentAdvisor.PortfolioContext(((Number) eurMain.get("id")).longValue(), "Another EUR", "EUR", List.of()),
+                new InvestmentAdvisor.PortfolioContext(usId, "US", "USD", List.of())), TODAY);
 
         // EUR is used by 2 of 3 portfolios. US: 10 x 70 USD = 700 USD = 630 EUR. Total 6930 EUR.
         assertThat(report.combinedCurrency()).isEqualTo("EUR");
@@ -267,9 +292,27 @@ class AdvisorApiIntegrationTest {
         return new DividendEvent(LocalDate.parse(date), new BigDecimal("0.525"), "USD");
     }
 
-    private static GoalResponse goal() {
-        return new GoalResponse("Income", new BigDecimal("1000"), null, null, RiskTolerance.MEDIUM,
-                new BigDecimal("25"), null, Instant.now());
+    private static List<GoalResponse> goal() {
+        return List.of(
+                new GoalResponse(1, "Income", new BigDecimal("1000"), null, null, RiskTolerance.MEDIUM,
+                        new BigDecimal("40"), null, Instant.now()),
+                new GoalResponse(2, "Safety", null, null, null, RiskTolerance.LOW, new BigDecimal("25"), null,
+                        Instant.now()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> goalsOf(Map<String, Object> overview) {
+        return (List<Map<String, Object>>) overview.get("goals");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> sessionsOf(Map<String, Object> overview) {
+        return (List<Map<String, Object>>) overview.get("sessions");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static long sessionIdOf(Map<String, Object> sessionMessages) {
+        return ((Number) ((Map<String, Object>) sessionMessages.get("session")).get("id")).longValue();
     }
 
     private static Map<String, Object> goals() {
@@ -291,16 +334,10 @@ class AdvisorApiIntegrationTest {
     }
 
     private Map<String, Object> send(String method, String uri, Map<String, Object> body) {
-        var spec = method.equals("PUT") ? client.put() : client.post();
+        var spec = method.equals("PUT") ? client.put() : client.post(); // POST answers 200 or 201
         return spec.uri(uri).contentType(MediaType.APPLICATION_JSON).body(body)
                 .exchange().expectStatus().is2xxSuccessful()
                 .expectBody(new ParameterizedTypeReference<Map<String, Object>>() {}).returnResult().getResponseBody();
-    }
-
-    private List<Map<String, Object>> sendList(String uri, Map<String, Object> body) {
-        return client.post().uri(uri).contentType(MediaType.APPLICATION_JSON).body(body)
-                .exchange().expectStatus().isOk()
-                .expectBody(new ParameterizedTypeReference<List<Map<String, Object>>>() {}).returnResult().getResponseBody();
     }
 
     private Map<String, Object> get(String uri) {

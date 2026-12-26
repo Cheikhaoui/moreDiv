@@ -7,7 +7,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 interface InvestmentGoalRepository extends JpaRepository<InvestmentGoal, Long> {
 
-    Optional<InvestmentGoal> findByPortfolioId(long portfolioId);
+    /** Oldest first: the order the user added them in. */
+    List<InvestmentGoal> findByPortfolioIdOrderByIdAsc(long portfolioId);
 
-    List<InvestmentGoal> findByPortfolioIdIn(Collection<Long> portfolioIds);
+    List<InvestmentGoal> findByPortfolioIdInOrderByIdAsc(Collection<Long> portfolioIds);
+
+    Optional<InvestmentGoal> findByIdAndPortfolioId(long id, long portfolioId);
 }

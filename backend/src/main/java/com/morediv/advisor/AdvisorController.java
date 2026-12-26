@@ -1,11 +1,8 @@
 package com.morediv.advisor;
 
 import jakarta.validation.Valid;
-import java.util.List;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+/** The assistant of one portfolio: its goals and its chats. Follow-up questions go to /api/advisor/sessions. */
 @RestController
 @RequestMapping("/api/portfolios/{portfolioId}/advisor")
 class AdvisorController {
@@ -25,31 +23,33 @@ class AdvisorController {
         this.service = service;
     }
 
-    /** Whether the assistant is configured, the goals (null until set) and the chat, oldest first. */
+    /** Whether the assistant is configured, the goals (oldest first) and the chats (most recent first). */
     @GetMapping
     AdvisorService.Overview overview(@PathVariable long portfolioId) {
         return service.overview(portfolioId);
     }
 
-    @PutMapping("/goals")
-    GoalResponse saveGoals(@PathVariable long portfolioId, @Valid @RequestBody GoalRequest request) {
-        return service.saveGoals(portfolioId, request);
+    @PostMapping("/goals")
+    @ResponseStatus(HttpStatus.CREATED)
+    GoalResponse addGoal(@PathVariable long portfolioId, @Valid @RequestBody GoalRequest request) {
+        return service.addGoal(portfolioId, request);
     }
 
-    /** Ask a question. Calls the AI (paid, can take up to a minute); returns the saved question and answer. */
-    @PostMapping("/messages")
-    List<MessageResponse> ask(@PathVariable long portfolioId, @Valid @RequestBody MessageRequest request) {
-        return service.ask(portfolioId, request.content());
+    @PutMapping("/goals/{goalId}")
+    GoalResponse updateGoal(@PathVariable long portfolioId, @PathVariable long goalId,
+                            @Valid @RequestBody GoalRequest request) {
+        return service.updateGoal(portfolioId, goalId, request);
     }
 
-    @DeleteMapping("/messages")
+    @DeleteMapping("/goals/{goalId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void clear(@PathVariable long portfolioId) {
-        service.clear(portfolioId);
+    void deleteGoal(@PathVariable long portfolioId, @PathVariable long goalId) {
+        service.deleteGoal(portfolioId, goalId);
     }
 
-    @ExceptionHandler(AdvisorException.class)
-    ProblemDetail advisorFailed(AdvisorException e) {
-        return ProblemDetail.forStatusAndDetail(e.status(), e.getMessage());
+    /** New chat with its first question. Calls the AI (paid, can take up to a minute). */
+    @PostMapping("/sessions")
+    SessionMessages startSession(@PathVariable long portfolioId, @Valid @RequestBody MessageRequest request) {
+        return service.startPortfolioSession(portfolioId, request.content());
     }
 }

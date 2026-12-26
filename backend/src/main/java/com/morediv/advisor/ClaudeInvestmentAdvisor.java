@@ -79,6 +79,8 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             - Prices, yields, dividend amounts, values and portfolio figures still come only from the tools, not
               from web pages. Facts you report from the web (e.g. "revenue grew 4 % according to the Q3 report")
               must be attributed to their source.
+            - A portfolio can have several goals: keep all of them in mind in every answer, say which goal a
+              suggestion serves, and point out when two goals pull in different directions.
             - Respect the goals: risk tolerance, preferences and exclusions, and especially the maximum
               loan-to-value. Be conservative with margin: never suggest borrowing that would take the
               loan-to-value above the user's maximum, and point out when it is already above it.
@@ -212,7 +214,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         return builder.addUserMessage(c.question());
     }
 
-    /** The date and each portfolio's goals, appended to the system prompt. Stable, so it stays cached. */
+    /** The date and all goals of each portfolio, appended to the system prompt. Stable, so it stays cached. */
     static String context(Conversation c) {
         var sb = new StringBuilder("Today is ").append(c.today()).append(".\n");
         if (c.portfolios().isEmpty()) {
@@ -221,17 +223,20 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         for (var p : c.portfolios()) {
             sb.append("\n<portfolio id=\"").append(p.portfolioId()).append("\" name=\"").append(p.name())
                     .append("\" baseCurrency=\"").append(p.baseCurrency()).append("\">\n<goals>\n");
-            goals(sb, p.goals(), p.baseCurrency());
+            if (p.goals().isEmpty()) {
+                sb.append("No goals set for this portfolio.\n");
+            }
+            for (int i = 0; i < p.goals().size(); i++) {
+                sb.append("<goal number=\"").append(i + 1).append("\">\n");
+                goal(sb, p.goals().get(i), p.baseCurrency());
+                sb.append("</goal>\n");
+            }
             sb.append("</goals>\n</portfolio>\n");
         }
         return sb.toString();
     }
 
-    private static void goals(StringBuilder sb, GoalResponse g, String currency) {
-        if (g == null) {
-            sb.append("No goals set for this portfolio.\n");
-            return;
-        }
+    private static void goal(StringBuilder sb, GoalResponse g, String currency) {
         sb.append("Objective: ").append(g.objective()).append('\n');
         line(sb, "Target monthly dividend income", g.targetMonthlyIncome(), currency);
         if (g.targetDate() != null) {

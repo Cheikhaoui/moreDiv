@@ -14,7 +14,7 @@ import java.time.LocalDate;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
-/** What the user wants from a portfolio. Amounts in the portfolio's base currency. */
+/** One of the things the user wants from a portfolio (a portfolio can have several). Amounts in the portfolio's base currency. */
 @Entity
 @Table(name = "investment_goal")
 class InvestmentGoal {
@@ -74,6 +74,7 @@ class InvestmentGoal {
         this.preferences = preferences;
     }
 
+    Long getId() { return id; }
     long getPortfolioId() { return portfolioId; }
     String getObjective() { return objective; }
     BigDecimal getTargetMonthlyIncome() { return targetMonthlyIncome; }
