@@ -293,7 +293,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                 .system(SYSTEM_PROMPT + scope + "\n" + context(c))
                 .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
                 .fallbacksDefault()
-                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MAX).build())
+                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.HIGH).build())
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
         builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
@@ -523,7 +523,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                 if (client == null) {
                     client = AnthropicOkHttpClient.builder()
                             .apiKey(apiKey)
-                            .timeout(Duration.ofMinutes(10)) // max effort can think for several minutes
+                            .timeout(Duration.ofMinutes(10)) // high effort can think for several minutes
                             .maxRetries(2)
                             .build();
                 }

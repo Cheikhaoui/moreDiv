@@ -114,7 +114,7 @@ class ClaudeStatementReader implements StatementReader {
                 // If a safety classifier declines the request, the API retries it on a fallback model.
                 .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
                 .fallbacksDefault()
-                .outputConfig(StatementExtraction.class, BetaOutputConfig.Effort.MAX)
+                .outputConfig(StatementExtraction.class, BetaOutputConfig.Effort.HIGH)
                 .addUserMessageOfContentBlockParams(List.of(
                         block(content, filename),
                         BetaContentBlockParam.ofText("Extract the trades from this document.")))
@@ -146,7 +146,7 @@ class ClaudeStatementReader implements StatementReader {
                 if (client == null) {
                     client = AnthropicOkHttpClient.builder()
                             .apiKey(apiKey)
-                            .timeout(Duration.ofMinutes(10)) // long PDFs at max effort can take a while
+                            .timeout(Duration.ofMinutes(10)) // long PDFs at high effort can take a while
                             .maxRetries(2)
                             .build();
                 }
