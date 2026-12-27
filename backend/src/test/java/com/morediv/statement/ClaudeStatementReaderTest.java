@@ -14,7 +14,7 @@ class ClaudeStatementReaderTest {
         var params = ClaudeStatementReader.params(new DocumentContent.Text("Date,Symbol\n2026-01-10,KO"), "trades.csv");
 
         var raw = params.rawParams();
-        assertThat(raw.model().asString()).isEqualTo("claude-opus-5-5");
+        assertThat(raw.model().asString()).isEqualTo("claude-fable-5-2");
         assertThat(raw.messages()).hasSize(1);
         // The JSON schema derived from StatementExtraction is part of the request.
         assertThat(raw.outputConfig()).isPresent();

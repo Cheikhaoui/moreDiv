@@ -47,7 +47,7 @@ class ClaudeInvestmentAdvisorTest {
 
         var raw = ClaudeInvestmentAdvisor.params(c, ClaudeInvestmentAdvisor.WebSearch.OFF).build();
 
-        assertThat(raw.model().asString()).isEqualTo("claude-opus-5-5");
+        assertThat(raw.model().asString()).isEqualTo("claude-fable-5-2");
         assertThat(raw.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
                 .containsExactly("get_portfolio", "get_stock_info", "search_stocks", "simulate_purchase");
         assertThat(raw.messages()).hasSize(3); // history + the question
