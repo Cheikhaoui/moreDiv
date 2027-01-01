@@ -538,6 +538,124 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
+    void anEditedPlanIsPricedInJavaAndItsLimitsAreOnlyWarnings() {
+        mainWithKoAndLoan();
+        alv();
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "40", "currency", "EUR",
+                "limits", Map.of("maxStockPercent", "10")));
+
+        var r = send("POST", "/api/advisor/buy-plan/evaluate", edited(List.of(line("KO", 10, "Kept"), line("alv.de", 2, null))));
+
+        @SuppressWarnings("unchecked")
+        var buys = (List<Map<String, Object>>) r.get("buys");
+        assertThat(buys).extracting(x -> x.get("symbol"), x -> x.get("shares"), x -> x.get("cost"), x -> x.get("reason"))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("KO", "10", "630.00", "Kept"),
+                        org.assertj.core.groups.Tuple.tuple("ALV.DE", "2", "700.00", "Added by you."));
+        assertThat(r).containsEntry("totalCost", "1330.00").containsEntry("loanUsed", "0.00")
+                .containsEntry("explanation", "Your own version of the plan.").containsEntry("model", null);
+        // KO is already all of the portfolios: far above the 10 % limit, but the user has the last word.
+        assertThat((List<?>) r.get("warnings")).anySatisfy(w -> assertThat((String) w).contains("KO would be"));
+
+        client.post().uri("/api/advisor/buy-plan/evaluate").contentType(MediaType.APPLICATION_JSON)
+                .body(edited(List.of(line("KO", 1, null), line("ko", 2, null))))
+                .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.errors.buys").isEqualTo("KO is in the plan twice.");
+        verify(advisor, never()).planBuys(any(), any());
+    }
+
+    @Test
+    void aChallengeSendsTheUsersVersionAndNoteAndTheAiMustGiveAVerdict() {
+        mainWithKoAndLoan();
+        alv();
+        send("PUT", "/api/advisor/profile", Map.of("riskTolerance", "MEDIUM", "maxLoanToValuePercent", "40", "currency", "EUR"));
+        var rejected = new java.util.ArrayList<String>();
+        given(advisor.planBuys(any(), any())).willAnswer(inv -> {
+            InvestmentAdvisor.PlanChecker<?> checker = inv.getArgument(1);
+            var mine = List.of(new ToolInputs.PlannedBuy("KO", "630.00", "Yours"), new ToolInputs.PlannedBuy("ALV.DE", "700.00", "Yours"));
+            for (var bad : List.of(new ToolInputs.SubmitBuyPlan(mine, "No verdict."),
+                    new ToolInputs.SubmitBuyPlan(List.of(new ToolInputs.PlannedBuy("KO", "4800", "x")), "Sure.", "agree"))) {
+                try {
+                    checker.check(bad, "");
+                } catch (ToolException e) {
+                    rejected.add(e.getMessage());
+                }
+            }
+            // The user's version spends far less than 95 % of the budget: allowed, it is theirs.
+            return checker.check(new ToolInputs.SubmitBuyPlan(mine, "Fine: less KO keeps you diversified.", "agree"), "");
+        });
+
+        var current = Map.<String, Object>of("request", request(), "buys", List.of(line("KO", 31, "Steady grower")),
+                "explanation", "Because.");
+        var r = send("POST", "/api/advisor/buy-plan/challenge", Map.of("current", current,
+                "mine", edited(List.of(line("KO", 10, "Steady grower"), line("ALV.DE", 2, null))),
+                "note", "Less KO please, add Allianz.",
+                "discussion", List.of(Map.of("role", "USER", "content", "Why so much KO?"),
+                        Map.of("role", "ASSISTANT", "content", "It grows its dividend."))));
+
+        assertThat(rejected.get(0)).contains("Set verdict");
+        assertThat(rejected.get(1)).contains("You agreed with the user's version");
+        var captor = ArgumentCaptor.forClass(InvestmentAdvisor.Conversation.class);
+        verify(advisor).planBuys(captor.capture(), any());
+        assertThat(captor.getValue().question()).contains("I challenge your plan").contains("- KO: 31 shares (Steady grower)")
+                .contains("Me: Why so much KO?").contains("You: It grows its dividend.")
+                .contains("KO (stock): 10 shares, amount \"630.00\"").contains("My note: Less KO please, add Allianz.");
+        assertThat(r).containsEntry("verdict", "AGREE").containsEntry("totalCost", "1330.00")
+                .containsEntry("explanation", "Fine: less KO keeps you diversified.").containsEntry("model", "Claude Opus 5.6");
+    }
+
+    @Test
+    void onePlanIsKeptPerMonthWithItsDiscussion() {
+        mainWithKoAndLoan();
+        alv();
+        String month = java.time.YearMonth.now().toString();
+        var discussion = List.of(Map.of("role", "USER", "content", "More Allianz?"),
+                Map.of("role", "ASSISTANT", "content", "Agreed.", "model", "Claude Opus 5.6", "verdict", "AGREE"));
+
+        send("PUT", "/api/advisor/buy-plans/current", Map.of("plan", edited(List.of(line("KO", 10, "Grower"))),
+                "model", "Claude Opus 5.6", "discussion", List.of()));
+        var saved = send("PUT", "/api/advisor/buy-plans/current", Map.of("plan",
+                edited(List.of(line("KO", 10, "Grower"), line("ALV.DE", 3, null))), "verdict", "AGREE",
+                "discussion", discussion));
+
+        assertThat(saved).containsEntry("month", month);
+        var list = client.get().uri("/api/advisor/buy-plans").exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<List<Map<String, Object>>>() {}).returnResult().getResponseBody();
+        assertThat(list).singleElement().satisfies(x -> assertThat(x).containsEntry("month", month)
+                .containsEntry("totalCost", "1680.00").containsEntry("stocks", 2).containsEntry("portfolioName", "Main"));
+        var got = get("/api/advisor/buy-plans/" + month);
+        @SuppressWarnings("unchecked")
+        var plan = (Map<String, Object>) got.get("plan");
+        assertThat(plan).containsEntry("totalCost", "1680.00").containsEntry("verdict", "AGREE").containsEntry("model", null);
+        @SuppressWarnings("unchecked")
+        var entries = (List<Map<String, Object>>) got.get("discussion");
+        assertThat(entries).extracting(e -> e.get("content")).containsExactly("More Allianz?", "Agreed.");
+
+        client.delete().uri("/api/advisor/buy-plans/" + month).exchange().expectStatus().isNoContent();
+        client.get().uri("/api/advisor/buy-plans/" + month).exchange().expectStatus().isNotFound();
+        client.get().uri("/api/advisor/buy-plans/January").exchange().expectStatus().isBadRequest();
+    }
+
+    private Map<String, Object> request() {
+        return Map.of("portfolioId", portfolioId, "cash", "3000", "useMargin", true);
+    }
+
+    private Map<String, Object> edited(List<Map<String, Object>> lines) {
+        return Map.of("request", request(), "buys", lines);
+    }
+
+    private static Map<String, Object> line(String symbol, long shares, String reason) {
+        var m = new java.util.HashMap<String, Object>(Map.of("symbol", symbol, "shares", shares));
+        m.put("reason", reason);
+        return m;
+    }
+
+    private void alv() {
+        given(marketData.quote("ALV.DE")).willReturn(quote("ALV.DE", "350", "EUR"));
+        given(marketData.dividends(org.mockito.ArgumentMatchers.eq("ALV.DE"), any())).willReturn(List.of(
+                new DividendEvent(LocalDate.now().minusMonths(6), new BigDecimal("15.40"), "EUR")));
+    }
+
+    @Test
     void buyPlanWithoutTheAiConfiguredFailsBeforeCallingIt() {
         given(advisor.available()).willReturn(false);
         client.post().uri("/api/advisor/buy-plan").contentType(MediaType.APPLICATION_JSON)

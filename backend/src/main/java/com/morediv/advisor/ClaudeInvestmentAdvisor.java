@@ -190,7 +190,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     public <T> T planBuys(Conversation c, PlanChecker<T> checker) {
         requireAvailable();
         var params = params(c, webSearch, true, modelChoice.current());
-        var evidence = new StringBuilder(context(c));
+        var evidence = new StringBuilder(context(c)).append('\n').append(c.question()); // the brief holds app figures too
         boolean reminded = false;
         for (int round = 0; round <= MAX_PLAN_ROUNDS; round++) {
             BetaMessage response = call(params.build());

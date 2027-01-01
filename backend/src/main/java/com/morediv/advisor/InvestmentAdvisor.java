@@ -67,6 +67,11 @@ interface InvestmentAdvisor {
             return all;
         }
 
+        /** The same conversation with another question (e.g. once the app has computed figures for it). */
+        Conversation withQuestion(String newQuestion) {
+            return new Conversation(portfolios, overall, profile, sharedGoals, history, newQuestion, today);
+        }
+
         /** The portfolio of a portfolio chat. */
         PortfolioContext single() {
             return portfolios.getFirst();
