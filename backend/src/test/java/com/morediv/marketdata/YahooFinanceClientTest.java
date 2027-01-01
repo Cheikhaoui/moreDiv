@@ -82,6 +82,8 @@ class YahooFinanceClientTest {
         assertThat(quote.currency()).isEqualTo("EUR");
         assertThat(quote.exchangeName()).isEqualTo("Amsterdam");
         assertThat(quote.marketTime()).isNotNull();
+        assertThat(quote.instrumentType()).isEqualTo("EQUITY");
+        assertThat(quote.fund()).isFalse();
     }
 
     @Test

@@ -42,6 +42,28 @@ class InvestorProfile {
     @Column(length = 2000)
     private String preferences;
 
+    // Limits, percent of all portfolios together (V7); null = no limit.
+    @Column(name = "max_stock_weight", precision = 5, scale = 2)
+    private BigDecimal maxStockWeight;
+
+    @Column(name = "max_fund_weight", precision = 5, scale = 2)
+    private BigDecimal maxFundWeight;
+
+    @Column(name = "max_high_yield_stock_weight", precision = 5, scale = 2)
+    private BigDecimal maxHighYieldStockWeight;
+
+    @Column(name = "max_high_yield_weight", precision = 5, scale = 2)
+    private BigDecimal maxHighYieldWeight;
+
+    @Column(name = "max_stock_yield", precision = 5, scale = 2)
+    private BigDecimal maxStockYield;
+
+    @Column(name = "high_yield_from", precision = 5, scale = 2)
+    private BigDecimal highYieldFrom;
+
+    @Column(name = "max_currency_weight", precision = 5, scale = 2)
+    private BigDecimal maxCurrencyWeight;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -58,7 +80,15 @@ class InvestorProfile {
     }
 
     void update(RiskTolerance riskTolerance, BigDecimal maxLoanToValue, BigDecimal monthlyContribution, String currency,
-                String preferences) {
+                String preferences, PortfolioLimits limits) {
+        var l = limits == null ? PortfolioLimits.NONE : limits;
+        this.maxStockWeight = l.maxStockPercent();
+        this.maxFundWeight = l.maxFundPercent();
+        this.maxHighYieldStockWeight = l.maxHighYieldStockPercent();
+        this.maxHighYieldWeight = l.maxHighYieldPercent();
+        this.maxStockYield = l.maxStockYieldPercent();
+        this.highYieldFrom = l.highYieldFromPercent();
+        this.maxCurrencyWeight = l.maxCurrencyPercent();
         this.riskTolerance = riskTolerance;
         this.maxLoanToValue = maxLoanToValue;
         this.monthlyContribution = monthlyContribution;
@@ -72,4 +102,9 @@ class InvestorProfile {
     String getCurrency() { return currency; }
     String getPreferences() { return preferences; }
     Instant getUpdatedAt() { return updatedAt; }
+
+    PortfolioLimits getLimits() {
+        return new PortfolioLimits(maxStockWeight, maxFundWeight, maxHighYieldStockWeight, maxHighYieldWeight,
+                maxStockYield, highYieldFrom, maxCurrencyWeight);
+    }
 }

@@ -154,4 +154,92 @@ class AdvisorCalculatorTest {
         assertThat(e.get(1).value()).isEqualTo("500.00");
         assertThat(e.get(1).weightPercent()).isEqualTo("50.00");
     }
+
+    // ---- Buy plan ----
+
+    @Test
+    void loanRoomKeepsTheLoanToValueAtTheTargetAfterBuying() {
+        // value 20000, loan 5000 (25 %), 3000 new cash, target 30 %: (0.30 x 23000 - 5000) / 0.70
+        var room = AdvisorCalculator.loanRoom(new BigDecimal("20000"), new BigDecimal("5000"), new BigDecimal("3000"),
+                new BigDecimal("30"));
+        assertThat(room).isEqualTo("2714.28"); // 2714.2857, rounded down: never above the target
+        assertThat(AdvisorCalculator.percent(new BigDecimal("5000").add(room), new BigDecimal("23000").add(room)))
+                .isEqualTo("30.00");
+        assertThat(AdvisorCalculator.loanRoom(new BigDecimal("20000"), new BigDecimal("5000"), new BigDecimal("3000"),
+                new BigDecimal("35"))).isEqualTo("4692.30");
+    }
+
+    @Test
+    void noLoanRoomAtOrAboveTheTargetAndWithoutLoanHalfAtFifty() {
+        assertThat(AdvisorCalculator.loanRoom(new BigDecimal("10000"), new BigDecimal("4000"), BigDecimal.ZERO,
+                new BigDecimal("30"))).isEqualTo("0.00");
+        assertThat(AdvisorCalculator.loanRoom(BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"),
+                new BigDecimal("50"))).isEqualTo("1000.00");
+        assertThat(AdvisorCalculator.loanRoom(BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"),
+                BigDecimal.ZERO)).isEqualTo("0.00");
+    }
+
+    @Test
+    void loanRoomRejectsATargetOfOneHundredOrMore() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> AdvisorCalculator.loanRoom(BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("100"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void planBuysWholeSharesPaysWithCashFirstThenTheLoan() {
+        var plan = AdvisorCalculator.plan(List.of(
+                        new AdvisorCalculator.PlanItem("KO", new BigDecimal("2000"), new BigDecimal("60"),
+                                new BigDecimal("0.9"), new BigDecimal("2.04"), BigDecimal.ZERO),
+                        new AdvisorCalculator.PlanItem("ALV.DE", new BigDecimal("3500"), new BigDecimal("350"),
+                                BigDecimal.ONE, new BigDecimal("15.40"), new BigDecimal("1000"))),
+                new BigDecimal("3000"), new BigDecimal("20000"), new BigDecimal("5000"), new BigDecimal("5"));
+
+        var ko = plan.purchases().getFirst();
+        assertThat(ko.priceInBase()).isEqualTo("54.0000");
+        assertThat(ko.shares()).isEqualTo("37"); // 2000 / 54 = 37.03
+        assertThat(ko.cost()).isEqualTo("1998.00");
+        assertThat(ko.dividendYieldPercent()).isEqualTo("3.40");
+        assertThat(ko.expectedAnnualDividends()).isEqualTo("67.93"); // 37 x 2.04 x 0.9
+        assertThat(ko.expectedMonthlyDividends()).isEqualTo("5.66");
+        assertThat(ko.weightAfterPercent()).isEqualTo("7.84"); // 1998 / 25498
+        var alv = plan.purchases().get(1);
+        assertThat(alv.shares()).isEqualTo("10");
+        assertThat(alv.weightAfterPercent()).isEqualTo("17.65"); // (1000 + 3500) / 25498
+
+        assertThat(plan.totalCost()).isEqualTo("5498.00");
+        assertThat(plan.cashUsed()).isEqualTo("3000.00");
+        assertThat(plan.loanUsed()).isEqualTo("2498.00");
+        assertThat(plan.cashLeft()).isEqualTo("0.00");
+        assertThat(plan.loanAfter()).isEqualTo("7498.00");
+        assertThat(plan.loanToValueAfterPercent()).isEqualTo("29.41"); // 7498 / 25498
+        assertThat(plan.extraAnnualInterest()).isEqualTo("124.90"); // 5 % of 2498
+        assertThat(plan.addedAnnualDividends()).isEqualTo("221.93");
+        assertThat(plan.addedMonthlyDividends()).isEqualTo("18.49");
+    }
+
+    @Test
+    void planWithinTheCashBorrowsNothingAndLeavesTheRest() {
+        var plan = AdvisorCalculator.plan(List.of(
+                        new AdvisorCalculator.PlanItem("KO", new BigDecimal("1000"), new BigDecimal("60"),
+                                new BigDecimal("0.9"), BigDecimal.ZERO, BigDecimal.ZERO),
+                        new AdvisorCalculator.PlanItem("O", new BigDecimal("40"), new BigDecimal("60"),
+                                new BigDecimal("0.9"), BigDecimal.ZERO, BigDecimal.ZERO)),
+                new BigDecimal("3000"), new BigDecimal("20000"), new BigDecimal("5000"), null);
+
+        assertThat(plan.purchases().getFirst().shares()).isEqualTo("18");
+        assertThat(plan.purchases().get(1).shares()).isEqualTo("0"); // 40 is below one share of 54
+        assertThat(plan.totalCost()).isEqualTo("972.00");
+        assertThat(plan.loanUsed()).isEqualTo("0.00");
+        assertThat(plan.cashLeft()).isEqualTo("2028.00");
+        assertThat(plan.extraAnnualInterest()).isEqualTo("0.00"); // no rate needed when nothing is borrowed
+        assertThat(plan.loanToValueAfterPercent()).isEqualTo("23.84"); // 5000 / 20972
+    }
+
+    @Test
+    void incomeProgressAfterAddsTheNewDividendsInTheGoalCurrency() {
+        var p = AdvisorCalculator.incomeProgressAfter(new BigDecimal("270.00"), new BigDecimal("20.00"),
+                new BigDecimal("0.9"), new BigDecimal("900"));
+        assertThat(p.estimatedMonthlyIncome()).isEqualTo("288.00");
+        assertThat(p.progressPercent()).isEqualTo("32.00");
+    }
 }

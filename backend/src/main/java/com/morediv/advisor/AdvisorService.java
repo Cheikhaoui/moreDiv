@@ -56,7 +56,7 @@ class AdvisorService {
         long userId = currentUser.id();
         var profile = profiles.findByUserId(userId).orElseGet(() -> new InvestorProfile(userId));
         profile.update(r.riskTolerance(), r.maxLoanToValuePercent(), r.monthlyContribution(), r.currency(),
-                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip());
+                r.preferences() == null || r.preferences().isBlank() ? null : r.preferences().strip(), r.limits());
         return ProfileResponse.from(profiles.saveAndFlush(profile));
     }
 
@@ -182,7 +182,8 @@ class AdvisorService {
                 applying.stream().filter(GoalResponse::shared).toList(), history, question.strip(), LocalDate.now());
     }
 
-    private InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
+    /** All portfolios, every goal and the profile, read fresh; also used by the buy plan. */
+    InvestmentAdvisor.Conversation overallConversation(List<InvestmentAdvisor.Turn> history, String question) {
         var refs = portfolios.list();
         if (refs.isEmpty()) {
             throw ApiErrors.invalid("content", "Create a portfolio first.");

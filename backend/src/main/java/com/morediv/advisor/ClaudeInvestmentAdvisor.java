@@ -46,6 +46,8 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     static final String MODEL = "claude-opus-5-5";
     /** Tool round trips per question; a normal answer needs 1 to 4. Stops a runaway loop from spending money. */
     static final int MAX_TOOL_ROUNDS = 8;
+    /** A buy plan checks several stocks and may need a second try after the app rejects it. */
+    static final int MAX_PLAN_ROUNDS = 14;
 
     static final BetaTool GET_PORTFOLIO = noInputTool(ToolInputs.GET_PORTFOLIO, ToolInputs.GET_PORTFOLIO_DESCRIPTION);
     static final BetaTool GET_ALL_PORTFOLIOS = noInputTool(ToolInputs.GET_ALL_PORTFOLIOS, ToolInputs.GET_ALL_PORTFOLIOS_DESCRIPTION);
@@ -55,6 +57,8 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchase.class);
     static final List<Class<?>> OVERALL_TOOLS = List.of(
             ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SimulatePurchaseInPortfolio.class);
+    static final List<Class<?>> BUY_PLAN_TOOLS = List.of(
+            ToolInputs.GetStockInfo.class, ToolInputs.SearchStocks.class, ToolInputs.SubmitBuyPlan.class);
 
     static final String SYSTEM_PROMPT = """
             You are the investment assistant inside moreDiv, a personal app for tracking dividend stock
@@ -110,6 +114,33 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             a buy, say in which portfolio and why (goals, margin room, currency), and simulate it there.
             """;
 
+    static final String BUY_PLAN_SCOPE = """
+
+            This request is a buy plan for this month, shown in the app as a table with your explanation under
+            it. The question gives the portfolio to buy in, the new cash and the loan the user decided to take
+            (computed by the app so the loan-to-value stays at the user's target; never borrow more). How much to
+            invest is the user's decision; what to buy is yours.
+            - Call get_all_portfolios first, then check every candidate with get_stock_info (and recent news
+              with web_search when available).
+            - Choosing, in this order: add to stocks and ETFs already owned first. Pick a new holding only if it
+              fills a clear gap and does not overlap an ETF already owned (same region and dividend style). Follow
+              the profile and goals (for example withholding tax preferences). Avoid dividend cutters and stocks
+              whose price and dividend are both falling.
+            - Weights are always of all portfolios together, never of one portfolio. The app enforces the
+              profile's limits on the whole plan: it cuts a stock to the most whole shares that fit, drops one
+              that cannot fit and gives the money to the next stocks, then tells you. Hand the plan in again with
+              exactly the amounts it gives.
+            - Spend the whole budget (cash and loan): the amounts must add up to at least 95 % of it, unless the
+              app cut them for the limits. If you think borrowing is unwise now, still make the plan and say so
+              in the explanation; the user can untick borrowing.
+            - Round amounts (e.g. "1500"); a stock's amount must buy at least one whole share.
+            - Figures in the reasons and explanation (weights, yields, growth, limits) must come from a tool
+              result or the app's figures; the table already shows shares, costs, weights and yields, so you
+              rarely need them. The app rejects text with other percentages.
+            - Finish by calling submit_buy_plan. Text outside that tool is not shown to the user. If the app
+              rejects the plan, fix what it says and call submit_buy_plan again.
+            """;
+
     /**
      * Anthropic's server-side web search (billed per search).
      *
@@ -144,12 +175,76 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         return !apiKey.isBlank();
     }
 
-    @Override
-    public String reply(Conversation c) {
+    private void requireAvailable() {
         if (!available()) {
             throw new AdvisorException(HttpStatus.SERVICE_UNAVAILABLE,
                     "The assistant is not set up: put ANTHROPIC_API_KEY in backend/.env and restart the backend.", null);
         }
+    }
+
+    @Override
+    public <T> T planBuys(Conversation c, PlanChecker<T> checker) {
+        requireAvailable();
+        var params = params(c, webSearch, true);
+        var evidence = new StringBuilder(context(c));
+        boolean reminded = false;
+        for (int round = 0; round <= MAX_PLAN_ROUNDS; round++) {
+            BetaMessage response = call(params.build());
+            var stop = response.stopReason().orElse(null);
+            if (BetaStopReason.PAUSE_TURN.equals(stop)) {
+                params.addMessage(response);
+                continue;
+            }
+            if (BetaStopReason.REFUSAL.equals(stop)) {
+                throw new AdvisorException(HttpStatus.UNPROCESSABLE_CONTENT, "The assistant declined to make a buy plan.", null);
+            }
+            if (BetaStopReason.TOOL_USE.equals(stop)) {
+                if (round == MAX_PLAN_ROUNDS) {
+                    break;
+                }
+                var results = new ArrayList<BetaContentBlockParam>();
+                for (BetaContentBlock block : response.content()) {
+                    if (block.toolUse().isEmpty()) {
+                        continue;
+                    }
+                    BetaToolUseBlock use = block.toolUse().get();
+                    if (!ToolInputs.SUBMIT_BUY_PLAN.equals(use.name())) {
+                        var done = run(use, c);
+                        done.content().flatMap(x -> x.string()).ifPresent(t -> evidence.append('\n').append(t));
+                        results.add(BetaContentBlockParam.ofToolResult(done));
+                        continue;
+                    }
+                    var result = BetaToolResultBlockParam.builder().toolUseId(use.id());
+                    try {
+                        return checker.check(use.input(ToolInputs.SubmitBuyPlan.class), evidence.toString());
+                    } catch (ToolException e) {
+                        evidence.append('\n').append(e.getMessage()); // the figures the app gave count as evidence
+                        results.add(BetaContentBlockParam.ofToolResult(result.content(e.getMessage()).isError(true).build()));
+                    } catch (RuntimeException e) { // malformed input: let Claude try again
+                        log.warn("Buy plan check failed", e);
+                        results.add(BetaContentBlockParam.ofToolResult(result
+                                .content("The plan could not be read: " + e.getMessage()).isError(true).build()));
+                    }
+                }
+                params.addMessage(response);
+                params.addUserMessageOfContentBlockParams(results);
+                continue;
+            }
+            if (reminded) {
+                break;
+            }
+            // Answered in text instead of handing in the plan: ask once for the tool call.
+            reminded = true;
+            params.addMessage(response);
+            params.addUserMessage("Hand in the plan by calling submit_buy_plan.");
+        }
+        throw new AdvisorException(HttpStatus.BAD_GATEWAY,
+                "The assistant could not finish a buy plan. Try again, or a smaller amount.", null);
+    }
+
+    @Override
+    public String reply(Conversation c) {
+        requireAvailable();
         var params = params(c, webSearch);
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
             BetaMessage response = call(params.build());
@@ -186,17 +281,28 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
 
     /** Package-private so a test can check the request without calling the API. */
     static MessageCreateParams.Builder params(Conversation c, WebSearch webSearch) {
+        return params(c, webSearch, false);
+    }
+
+    /** @param buyPlan a buy plan (overall only): adds its instructions and the submit_buy_plan tool */
+    static MessageCreateParams.Builder params(Conversation c, WebSearch webSearch, boolean buyPlan) {
+        String scope = (c.overall() ? OVERALL_SCOPE : PORTFOLIO_SCOPE) + (buyPlan ? BUY_PLAN_SCOPE : "");
         var builder = MessageCreateParams.builder()
                 .model(MODEL)
                 .maxTokens(16_000L)
-                .system(SYSTEM_PROMPT + (c.overall() ? OVERALL_SCOPE : PORTFOLIO_SCOPE) + "\n" + context(c))
+                .system(SYSTEM_PROMPT + scope + "\n" + context(c))
                 .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
                 .fallbacksDefault()
                 .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MEDIUM).build())
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
         builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
-        (c.overall() ? OVERALL_TOOLS : PORTFOLIO_TOOLS).forEach(builder::addTool);
+        if (buyPlan) {
+            // No simulate_purchase: the app computes the plan's figures for all portfolios together.
+            BUY_PLAN_TOOLS.forEach(builder::addTool);
+        } else {
+            (c.overall() ? OVERALL_TOOLS : PORTFOLIO_TOOLS).forEach(builder::addTool);
+        }
         if (webSearch.enabled()) {
             // Runs on Anthropic's side: results come back in the same response, no tool_use round trip here.
             var search = BetaWebSearchTool20260209.builder();
@@ -235,6 +341,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             if (profile.preferences() != null && !profile.preferences().isBlank()) {
                 sb.append("Preferences and exclusions: ").append(profile.preferences()).append('\n');
             }
+            limits(sb, profile.limits());
         }
         sb.append("</investor_profile>\n\n<goals_for_all_portfolios>\n");
         if (c.sharedGoals().isEmpty()) {
@@ -256,6 +363,27 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
             sb.append("</portfolio>\n");
         }
         return sb.toString();
+    }
+
+    /** The limits, in words; the app enforces them on buy plans. */
+    private static void limits(StringBuilder sb, PortfolioLimits l) {
+        if (l == null || !l.any()) {
+            return;
+        }
+        sb.append("Limits (percent of all portfolios together; the app enforces them on buy plans):\n");
+        percent(sb, "Max one single stock", l.maxStockPercent());
+        percent(sb, "Max one ETF or fund", l.maxFundPercent());
+        percent(sb, "Max one high-yield stock", l.maxHighYieldStockPercent());
+        percent(sb, "Max all high-yield holdings together (funds included)", l.maxHighYieldPercent());
+        percent(sb, "Never buy a single stock yielding more than", l.maxStockYieldPercent());
+        percent(sb, "High-yield means a yield from", l.highYieldFromPercent());
+        percent(sb, "Max any one currency other than the main one", l.maxCurrencyPercent());
+    }
+
+    private static void percent(StringBuilder sb, String label, BigDecimal value) {
+        if (value != null) {
+            sb.append("- ").append(label).append(": ").append(value.stripTrailingZeros().toPlainString()).append(" %\n");
+        }
     }
 
     private static void goal(StringBuilder sb, GoalResponse g) {

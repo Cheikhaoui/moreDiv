@@ -80,4 +80,36 @@ final class ToolInputs {
             @JsonPropertyDescription("true to pay with that portfolio's margin loan (borrowing), false to pay with cash")
             boolean fundedWithLoan) {
     }
+
+    // ---- Buy plan ----
+
+    static final String SUBMIT_BUY_PLAN = "submit_buy_plan";
+
+    @JsonTypeName(SUBMIT_BUY_PLAN)
+    @JsonClassDescription("""
+            Hand in the finished buy plan. The app checks it: it buys whole shares for each amount at the live
+            price, pays with the new cash first and the loan for the rest, and rejects a plan above the budget
+            or with an amount below one share, telling you why so you can fix it and call this tool again.
+            The app shows the shares, costs, loan, loan-to-value and dividend figures itself; your text only
+            explains the choices.""")
+    record SubmitBuyPlan(
+            @JsonPropertyDescription("The stocks to buy, 1 to " + MAX_BUYS + ", each symbol once")
+            java.util.List<PlannedBuy> buys,
+            @JsonPropertyDescription("""
+                    Why this plan, in Markdown, in the user's language: which goals it serves, why these stocks
+                    in this portfolio now (diversification, income, recent news with dates), how much of the loan
+                    room is used and why, and the main risks. No figures that are not from a tool result.""")
+            String explanation) {
+    }
+
+    static final int MAX_BUYS = 5;
+
+    record PlannedBuy(
+            @JsonPropertyDescription("Yahoo Finance symbol, e.g. KO or ALV.DE")
+            String symbol,
+            @JsonPropertyDescription("Amount to spend on it in the portfolio's base currency, as a decimal string, e.g. \"1500\"")
+            String amount,
+            @JsonPropertyDescription("One or two sentences: why this stock, for which goal")
+            String reason) {
+    }
 }

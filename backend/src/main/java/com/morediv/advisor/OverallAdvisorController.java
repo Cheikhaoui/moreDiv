@@ -14,16 +14,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The assistant on the portfolios page (chats about all portfolios together), the user's investor profile and
- * goals, and the endpoints shared by every chat: open one, ask a follow-up question, delete it.
+ * goals, the monthly buy plan, and the endpoints shared by every chat: open one, ask a follow-up question,
+ * delete it.
  */
 @RestController
 @RequestMapping("/api/advisor")
 class OverallAdvisorController {
 
     private final AdvisorService service;
+    private final BuyPlanService buyPlans;
 
-    OverallAdvisorController(AdvisorService service) {
+    OverallAdvisorController(AdvisorService service, BuyPlanService buyPlans) {
         this.service = service;
+        this.buyPlans = buyPlans;
     }
 
     /** Whether the assistant is configured, the profile (null until set), all goals, the portfolios and the overall chats. */
@@ -77,5 +80,20 @@ class OverallAdvisorController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deleteSession(@PathVariable long sessionId) {
         service.deleteSession(sessionId);
+    }
+
+    /** How much a buy plan can spend: the cash plus the loan room at the target loan-to-value. No AI call. */
+    @PostMapping("/buy-plan/budget")
+    BuyPlanBudget buyPlanBudget(@Valid @RequestBody BuyPlanRequest request) {
+        return buyPlans.budget(request);
+    }
+
+    /**
+     * Stocks to buy with the budget, chosen and explained by the AI, checked and computed in Java.
+     * Calls the AI (paid, can take a few minutes). Not saved.
+     */
+    @PostMapping("/buy-plan")
+    BuyPlanResponse buyPlan(@Valid @RequestBody BuyPlanRequest request) {
+        return buyPlans.plan(request);
     }
 }

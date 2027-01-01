@@ -1,6 +1,7 @@
 package com.morediv.advisor;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -133,6 +134,117 @@ final class AdvisorCalculator {
                 percent(loanAfter, valueAfter),
                 interest,
                 percent(currentValueOfStock.add(cost), valueAfter));
+    }
+
+    // ---- Buy plan -------------------------------------------------------------------------------------------
+
+    /**
+     * How much can be borrowed on top of new cash so that, after buying with both, the loan-to-value is at most
+     * {@code targetPercent}. Buying with cash X and a new loan B gives (loan + B) / (value + X + B) <= t, so
+     * B <= (t * (value + X) - loan) / (1 - t). Rounded down to cents (the safe side); 0 when the loan-to-value
+     * would still be at or above the target.
+     */
+    static BigDecimal loanRoom(BigDecimal holdingsValue, BigDecimal loan, BigDecimal cash, BigDecimal targetPercent) {
+        if (targetPercent.signum() < 0 || targetPercent.compareTo(HUNDRED) >= 0) {
+            throw new IllegalArgumentException("target loan-to-value must be from 0 to below 100: " + targetPercent);
+        }
+        BigDecimal t = targetPercent.divide(HUNDRED, MathContext.DECIMAL64);
+        BigDecimal room = t.multiply(holdingsValue.add(cash)).subtract(loan)
+                .divide(BigDecimal.ONE.subtract(t), 2, RoundingMode.DOWN);
+        return room.signum() > 0 ? room : BigDecimal.ZERO.setScale(2);
+    }
+
+    /**
+     * One stock of a buy plan.
+     *
+     * @param amount             what to spend on it, base currency
+     * @param price              one share, in the stock's currency
+     * @param rateToBase         1 unit of the stock's currency in the base currency
+     * @param perShareLastYear   dividends per share over the last 12 months, in the stock's currency
+     * @param currentValueInBase what the portfolio already holds of it
+     */
+    record PlanItem(String symbol, BigDecimal amount, BigDecimal price, BigDecimal rateToBase,
+                    BigDecimal perShareLastYear, BigDecimal currentValueInBase) {
+    }
+
+    /** @param weightAfterPercent the stock's share of the portfolio after the whole plan */
+    record PlannedPurchase(String symbol, BigDecimal priceInBase, BigDecimal shares, BigDecimal cost,
+                           BigDecimal dividendYieldPercent, BigDecimal expectedAnnualDividends,
+                           BigDecimal expectedMonthlyDividends, BigDecimal weightAfterPercent) {
+    }
+
+    /**
+     * @param cashUsed               the new cash spent (it pays first)
+     * @param loanUsed               the rest, borrowed
+     * @param cashLeft               new cash not spent (whole shares only)
+     * @param extraAnnualInterest    on loanUsed; null if the loan rate is unknown
+     * @param addedMonthlyDividends  addedAnnualDividends / 12
+     */
+    record Plan(List<PlannedPurchase> purchases, BigDecimal totalCost, BigDecimal cashUsed, BigDecimal loanUsed,
+                BigDecimal cashLeft, BigDecimal holdingsValueAfter, BigDecimal loanAfter,
+                BigDecimal loanToValueAfterPercent, BigDecimal extraAnnualInterest, BigDecimal addedAnnualDividends,
+                BigDecimal addedMonthlyDividends) {
+    }
+
+    /**
+     * Several purchases in one portfolio, whole shares only, paid with the new cash first and the loan for the
+     * rest. A stock whose amount is below one share gets 0 shares; the caller decides what to do with it.
+     * Fees are not included.
+     */
+    static Plan plan(List<PlanItem> items, BigDecimal cash, BigDecimal holdingsValue, BigDecimal loan,
+                     BigDecimal loanRatePercent) {
+        record Bought(PlanItem item, BigDecimal priceInBase, BigDecimal shares, BigDecimal cost) {
+        }
+        var bought = new ArrayList<Bought>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (var i : items) {
+            if (i.amount().signum() <= 0 || i.price().signum() <= 0) {
+                throw new IllegalArgumentException("amount and price must be positive: " + i.symbol());
+            }
+            BigDecimal priceInBase = i.price().multiply(i.rateToBase());
+            BigDecimal shares = i.amount().divide(priceInBase, 0, RoundingMode.DOWN);
+            BigDecimal cost = money(shares.multiply(priceInBase));
+            bought.add(new Bought(i, priceInBase, shares, cost));
+            total = total.add(cost);
+        }
+        BigDecimal cashUsed = total.min(cash);
+        BigDecimal loanUsed = total.subtract(cashUsed);
+        BigDecimal valueAfter = holdingsValue.add(total);
+        BigDecimal loanAfter = loan.add(loanUsed);
+        BigDecimal interest;
+        if (loanUsed.signum() == 0) {
+            interest = money(BigDecimal.ZERO);
+        } else if (loanRatePercent == null) {
+            interest = null;
+        } else {
+            interest = money(loanUsed.multiply(loanRatePercent).divide(HUNDRED, 4, RoundingMode.HALF_EVEN));
+        }
+        var purchases = new ArrayList<PlannedPurchase>();
+        BigDecimal dividends = BigDecimal.ZERO;
+        for (var b : bought) {
+            BigDecimal annual = annualIncome(b.shares(), b.item().perShareLastYear(), b.item().rateToBase());
+            dividends = dividends.add(annual);
+            purchases.add(new PlannedPurchase(b.item().symbol(), b.priceInBase().setScale(4, RoundingMode.HALF_EVEN),
+                    b.shares(), b.cost(), percent(b.item().perShareLastYear(), b.item().price()), annual, monthly(annual),
+                    percent(b.item().currentValueInBase().add(b.cost()), valueAfter)));
+        }
+        dividends = money(dividends);
+        return new Plan(List.copyOf(purchases), money(total), money(cashUsed), money(loanUsed),
+                money(cash.subtract(cashUsed)), money(valueAfter), money(loanAfter), percent(loanAfter, valueAfter),
+                interest, dividends, monthly(dividends));
+    }
+
+    /**
+     * A monthly income goal after adding dividends.
+     *
+     * @param beforeInGoalCurrency the estimated monthly income counted for the goal today, in the goal's currency
+     * @param addedMonthly         the added monthly dividends, in the base currency
+     * @param rateToGoal           1 unit of the base currency in the goal's currency
+     */
+    static IncomeProgress incomeProgressAfter(BigDecimal beforeInGoalCurrency, BigDecimal addedMonthly,
+                                              BigDecimal rateToGoal, BigDecimal target) {
+        BigDecimal after = money(beforeInGoalCurrency.add(addedMonthly.multiply(rateToGoal)));
+        return new IncomeProgress(after, percent(after, target));
     }
 
     /**

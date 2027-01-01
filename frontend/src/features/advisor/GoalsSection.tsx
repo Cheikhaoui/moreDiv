@@ -99,6 +99,7 @@ function ProfileSummary({ profile, defaultCurrency, editable = false }: {
     `${profile.riskTolerance.toLowerCase()} risk`,
     profile.maxLoanToValuePercent && `loan-to-value max ${formatNumber(profile.maxLoanToValuePercent)} %`,
     profile.monthlyContribution && `adding ${formatMoney(profile.monthlyContribution, profile.currency)} / month`,
+    profile.limits && Object.values(profile.limits).some((v) => v !== null) && 'limits set',
     profile.preferences,
   ].filter(Boolean)
 
@@ -129,7 +130,7 @@ function ProfileDialog({ profile, defaultCurrency }: { profile: Profile | null; 
       <DialogTrigger asChild>
         <Button variant="ghost" size="sm">{profile ? 'Edit' : 'Set up'}</Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Investor profile</DialogTitle>
           <DialogDescription>How you invest, for all portfolios. The assistant reads it before every answer.</DialogDescription>
