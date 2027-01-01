@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils'
 import { OverallAssistant } from '@/features/advisor/Assistants'
 import { AllGoalsSection } from '@/features/advisor/GoalsSection'
 import { BuyPlanSection } from '@/features/advisor/BuyPlanSection'
+import { SavedPlanSection } from '@/features/advisor/SavedPlanSection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -78,6 +79,7 @@ export function PortfoliosPage() {
         </Table>
       )}
 
+      <SavedPlanSection />
       <BuyPlanSection />
       <AllGoalsSection />
       <OverallAssistant />

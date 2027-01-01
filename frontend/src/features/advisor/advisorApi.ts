@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
+import { ApiError, apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 import { portfolioKeys } from '@/features/portfolios/api'
 
 export type RiskTolerance = 'LOW' | 'MEDIUM' | 'HIGH'
@@ -336,9 +336,114 @@ export type BuyPlan = {
   goals: GoalImpact[]
   /** Markdown */
   explanation: string
-  /** the model that chose the plan */
-  model: string
+  /** the model that chose the plan; null for the user's own version */
+  model: string | null
+  /** after a challenge: whether the AI took the user's version */
+  verdict: Verdict | null
+  /** limits the plan breaks or budget it exceeds; only the user's own version can have any */
+  warnings: string[]
   notes: string[]
+}
+
+export type Verdict = 'AGREE' | 'DISAGREE'
+
+// Mirrors com.morediv.advisor.BuyPlanLines: a plan as whole shares; the backend prices it again.
+export type PlanLine = { symbol: string; shares: number; reason?: string | null }
+export type BuyPlanLines = { request: BuyPlanInput; buys: PlanLine[]; explanation?: string }
+
+// Mirrors com.morediv.advisor.SaveBuyPlanRequest.Entry: one message of a challenge.
+export type DiscussionEntry = {
+  role: 'USER' | 'ASSISTANT'
+  content: string
+  /** the model that answered (ASSISTANT only) */
+  model?: string | null
+  verdict?: Verdict | null
+}
+
+// Mirrors com.morediv.advisor.SavedBuyPlanResponse.
+export type SavedBuyPlan = { month: string; savedAt: string; plan: BuyPlan; discussion: DiscussionEntry[] }
+export type SavedBuyPlanSummary = {
+  month: string
+  portfolioName: string
+  currency: string
+  totalCost: string
+  stocks: number
+  savedAt: string
+}
+
+/** The lines of a plan as shown, to send back (reasons kept, figures recomputed by the backend). */
+export function linesOf(plan: BuyPlan): PlanLine[] {
+  return plan.buys.map((b) => ({ symbol: b.symbol, shares: Number(b.shares), reason: b.reason }))
+}
+
+/** Your own version of a plan, priced in Java: free, no AI. */
+export function useEvaluatePlan() {
+  return useMutation({
+    mutationFn: (lines: BuyPlanLines) => apiPost<BuyPlan>('/api/advisor/buy-plan/evaluate', lines),
+  })
+}
+
+/** Sends your version and note to the AI, which agrees or proposes another plan: a paid AI call. */
+export function useChallengePlan() {
+  return useMutation({
+    mutationFn: (input: { current: BuyPlanLines; mine: BuyPlanLines; note: string; discussion: DiscussionEntry[] }) =>
+      apiPost<BuyPlan>('/api/advisor/buy-plan/challenge', {
+        ...input,
+        discussion: input.discussion.map(({ role, content }) => ({ role, content })),
+      }),
+  })
+}
+
+const savedKeys = {
+  all: ['advisor', 'buy-plans'] as const,
+  month: (month: string) => ['advisor', 'buy-plans', month] as const,
+}
+
+/** The month as the backend names it, e.g. "2027-01" (local time). */
+export function currentMonth() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** "2027-01" -> "January 2027". */
+export function monthLabel(month: string) {
+  const [y, m] = month.split('-').map(Number)
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+}
+
+export function useSavedPlans() {
+  return useQuery({ queryKey: savedKeys.all, queryFn: () => apiGet<SavedBuyPlanSummary[]>('/api/advisor/buy-plans') })
+}
+
+/** The plan kept for a month; null when there is none (the backend answers 404). */
+export function useSavedPlan(month: string | null) {
+  return useQuery({
+    queryKey: savedKeys.month(month ?? ''),
+    enabled: month !== null,
+    queryFn: () => apiGet<SavedBuyPlan>(`/api/advisor/buy-plans/${month}`)
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return null
+        throw e
+      }),
+  })
+}
+
+/** Keeps a plan as this month's plan (replacing an earlier one). */
+export function useSavePlan() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { plan: BuyPlanLines; model: string | null; verdict: Verdict | null; discussion: DiscussionEntry[] }) =>
+      apiPut<SavedBuyPlan>('/api/advisor/buy-plans/current', input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: savedKeys.all }),
+  })
+}
+
+export function useDeleteSavedPlan() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (month: string) => apiDelete(`/api/advisor/buy-plans/${month}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: savedKeys.all }),
+  })
 }
 
 /**

@@ -4,19 +4,23 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * A buy plan: the stocks the AI chose and why, with every figure computed in Java. Not saved.
+ * A buy plan: the stocks the AI (or the user) chose and why, with every figure computed in Java.
  *
  * @param cashUsed     new cash spent (it pays first)
  * @param loanUsed     borrowed for the rest; never above the budget's loan room
  * @param cashLeft     new cash not spent (whole shares only)
  * @param explanation  the AI's reasons for the plan, Markdown
- * @param model        the model that chose the plan, e.g. "Claude Opus 5.6"
+ * @param model        the model that chose the plan, e.g. "Claude Opus 5.6"; null for the user's own version
+ * @param verdict      after a challenge: AGREE (the AI took the user's version) or DISAGREE; null otherwise
+ * @param warnings     the limits the plan breaks, or the budget it exceeds; only the user's own version can
+ *                     have any (the AI's plans are always cut to fit)
  */
 record BuyPlanResponse(BuyPlanBudget budget, List<Buy> buys, BigDecimal totalCost, BigDecimal cashUsed,
                        BigDecimal loanUsed, BigDecimal cashLeft, BigDecimal loanAfter,
                        BigDecimal loanToValueAfterPercent, BigDecimal extraAnnualInterest,
                        BigDecimal addedAnnualDividends, BigDecimal addedMonthlyDividends, AllPortfolios allPortfolios,
-                       List<GoalImpact> goals, String explanation, String model, List<String> notes) {
+                       List<GoalImpact> goals, String explanation, String model, String verdict,
+                       List<String> warnings, List<String> notes) {
 
     /**
      * @param fund               an ETF or other fund (else a single stock)

@@ -99,7 +99,15 @@ final class ToolInputs {
                     Why this plan, in Markdown, in the user's language: which goals it serves, why these stocks
                     in this portfolio now (diversification, income, recent news with dates), how much of the loan
                     room is used and why, and the main risks. No figures that are not from a tool result.""")
-            String explanation) {
+            String explanation,
+            @JsonPropertyDescription("""
+                    Only when the user challenges a plan: "agree" when you hand in the user's version (the app may
+                    still cut it to the limits), "disagree" when you hand in a different plan. Leave it out otherwise.""")
+            String verdict) {
+
+        SubmitBuyPlan(java.util.List<PlannedBuy> buys, String explanation) {
+            this(buys, explanation, null);
+        }
     }
 
     static final int MAX_BUYS = 5;

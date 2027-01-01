@@ -1,5 +1,6 @@
 package com.morediv.advisor;
 
+import java.util.List;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -14,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The assistant on the portfolios page (chats about all portfolios together), the user's investor profile and
- * goals, the monthly buy plan, and the endpoints shared by every chat: open one, ask a follow-up question,
+ * goals, the monthly buy plan (make, edit, challenge, keep), and the endpoints shared by every chat: open one, ask a follow-up question,
  * delete it.
  */
 @RestController
@@ -23,10 +24,12 @@ class OverallAdvisorController {
 
     private final AdvisorService service;
     private final BuyPlanService buyPlans;
+    private final SavedBuyPlans savedPlans;
 
-    OverallAdvisorController(AdvisorService service, BuyPlanService buyPlans) {
+    OverallAdvisorController(AdvisorService service, BuyPlanService buyPlans, SavedBuyPlans savedPlans) {
         this.service = service;
         this.buyPlans = buyPlans;
+        this.savedPlans = savedPlans;
     }
 
     /** Whether the assistant is configured, the profile (null until set), all goals, the portfolios and the overall chats. */
@@ -95,5 +98,44 @@ class OverallAdvisorController {
     @PostMapping("/buy-plan")
     BuyPlanResponse buyPlan(@Valid @RequestBody BuyPlanRequest request) {
         return buyPlans.plan(request);
+    }
+
+    /** A plan as the user edited it (whole shares), with every figure computed in Java. No AI call. */
+    @PostMapping("/buy-plan/evaluate")
+    BuyPlanResponse evaluateBuyPlan(@Valid @RequestBody BuyPlanLines request) {
+        return buyPlans.evaluate(request, null, null);
+    }
+
+    /**
+     * The user challenges a plan with their version and a note; the AI agrees (and hands in the user's version)
+     * or disagrees (and hands in its own), checked like a new plan. Calls the AI (paid, can take minutes).
+     */
+    @PostMapping("/buy-plan/challenge")
+    BuyPlanResponse challengeBuyPlan(@Valid @RequestBody BuyPlanChallenge request) {
+        return buyPlans.challenge(request);
+    }
+
+    /** The kept plans, newest month first. */
+    @GetMapping("/buy-plans")
+    List<SavedBuyPlanResponse.Summary> savedBuyPlans() {
+        return savedPlans.list();
+    }
+
+    /** The plan kept for a month, e.g. 2027-01; 404 if none. */
+    @GetMapping("/buy-plans/{month}")
+    SavedBuyPlanResponse savedBuyPlan(@PathVariable String month) {
+        return savedPlans.get(month);
+    }
+
+    /** Keeps the plan as this month's plan (replacing one saved earlier this month), priced at live prices. */
+    @PutMapping("/buy-plans/current")
+    SavedBuyPlanResponse saveBuyPlan(@Valid @RequestBody SaveBuyPlanRequest request) {
+        return savedPlans.saveForThisMonth(request);
+    }
+
+    @DeleteMapping("/buy-plans/{month}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteSavedBuyPlan(@PathVariable String month) {
+        savedPlans.delete(month);
     }
 }
