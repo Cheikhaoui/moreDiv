@@ -1,5 +1,7 @@
 package com.morediv.statement;
 
+import com.morediv.ai.AiModel;
+import com.morediv.ai.AiModelChoice;
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
 import com.anthropic.errors.AnthropicIoException;
@@ -36,7 +38,6 @@ class ClaudeStatementReader implements StatementReader {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeStatementReader.class);
 
-    static final String MODEL = "claude-fable-5-2";
 
     static final String SYSTEM_PROMPT = """
             You transcribe broker documents (statements, trade confirmations, exports, screenshots) into
@@ -59,10 +60,12 @@ class ClaudeStatementReader implements StatementReader {
             """;
 
     private final String apiKey;
+    private final AiModelChoice modelChoice;
     private volatile AnthropicClient client;
 
-    ClaudeStatementReader(@Value("${ANTHROPIC_API_KEY:}") String apiKey) {
+    ClaudeStatementReader(@Value("${ANTHROPIC_API_KEY:}") String apiKey, AiModelChoice modelChoice) {
         this.apiKey = apiKey;
+        this.modelChoice = modelChoice;
     }
 
     @Override
@@ -73,7 +76,7 @@ class ClaudeStatementReader implements StatementReader {
                     "AI import is not set up: start the backend with the ANTHROPIC_API_KEY environment variable.", null);
         }
 
-        var params = params(content, document.filename());
+        var params = params(content, document.filename(), modelChoice.current());
 
         StructuredMessage<StatementExtraction> response;
         try {
@@ -106,15 +109,17 @@ class ClaudeStatementReader implements StatementReader {
     }
 
     /** Package-private so a test can check the request (and its JSON schema) without calling the API. */
-    static StructuredMessageCreateParams<StatementExtraction> params(DocumentContent content, String filename) {
-        return MessageCreateParams.builder()
-                .model(MODEL)
+    static StructuredMessageCreateParams<StatementExtraction> params(DocumentContent content, String filename,
+                                                                     AiModel model) {
+        var builder = MessageCreateParams.builder()
+                .model(model.modelId())
                 .maxTokens(32_000L)
-                .system(SYSTEM_PROMPT)
-                // If a safety classifier declines the request, the API retries it on a fallback model.
-                .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
-                .fallbacksDefault()
-                .outputConfig(StatementExtraction.class, BetaOutputConfig.Effort.HIGH)
+                .system(SYSTEM_PROMPT);
+        if (model.refusalFallback()) { // if a safety classifier declines, the API retries on a fallback model
+            builder.addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01).fallbacksDefault();
+        }
+        return builder
+                .outputConfig(StatementExtraction.class, BetaOutputConfig.Effort.of(model.effort()))
                 .addUserMessageOfContentBlockParams(List.of(
                         block(content, filename),
                         BetaContentBlockParam.ofText("Extract the trades from this document.")))
@@ -146,7 +151,7 @@ class ClaudeStatementReader implements StatementReader {
                 if (client == null) {
                     client = AnthropicOkHttpClient.builder()
                             .apiKey(apiKey)
-                            .timeout(Duration.ofMinutes(10)) // long PDFs at high effort can take a while
+                            .timeout(Duration.ofMinutes(10)) // long PDFs can take a while
                             .maxRetries(2)
                             .build();
                 }

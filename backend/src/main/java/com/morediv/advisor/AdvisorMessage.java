@@ -32,6 +32,10 @@ class AdvisorMessage {
     @Column(nullable = false, updatable = false, columnDefinition = "text")
     private String content;
 
+    /** The model that wrote an answer; null for questions and older answers. */
+    @Column(updatable = false, length = 40)
+    private String model;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -40,13 +44,19 @@ class AdvisorMessage {
     }
 
     AdvisorMessage(long sessionId, Role role, String content) {
+        this(sessionId, role, content, null);
+    }
+
+    AdvisorMessage(long sessionId, Role role, String content, String model) {
         this.sessionId = sessionId;
         this.role = role;
         this.content = content;
+        this.model = model;
     }
 
     Long getId() { return id; }
     Role getRole() { return role; }
     String getContent() { return content; }
+    String getModel() { return model; }
     Instant getCreatedAt() { return createdAt; }
 }

@@ -1,5 +1,6 @@
 package com.morediv.advisor;
 
+import com.morediv.ai.AiModelChoice;
 import com.morediv.auth.CurrentUser;
 import com.morediv.portfolio.PortfolioSnapshots;
 import com.morediv.shared.ApiErrors;
@@ -36,9 +37,11 @@ class AdvisorService {
     private final TransactionTemplate tx;
     private final CurrentUser currentUser;
 
+    private final AiModelChoice modelChoice;
+
     AdvisorService(PortfolioSnapshots portfolios, InvestmentGoalRepository goals, InvestorProfileRepository profiles,
                    AdvisorSessionRepository sessions, AdvisorMessageRepository messages, InvestmentAdvisor advisor,
-                   TransactionTemplate tx, CurrentUser currentUser) {
+                   TransactionTemplate tx, CurrentUser currentUser, AiModelChoice modelChoice) {
         this.portfolios = portfolios;
         this.goals = goals;
         this.profiles = profiles;
@@ -47,6 +50,7 @@ class AdvisorService {
         this.advisor = advisor;
         this.tx = tx;
         this.currentUser = currentUser;
+        this.modelChoice = modelChoice;
     }
 
     // ---- Investor profile and goals ------------------------------------------------------------------------
@@ -209,6 +213,7 @@ class AdvisorService {
      * session or, when {@code sessionId} is null, in a new one (of {@code portfolioId}, null = overall).
      */
     private SessionMessages answerAndSave(InvestmentAdvisor.Conversation conversation, Long sessionId, Long portfolioId) {
+        String model = modelChoice.current().displayName(); // read first: an unknown option fails before the paid call
         String answer = advisor.reply(conversation);
         long userId = currentUser.id();
         return tx.execute(status -> {
@@ -220,7 +225,7 @@ class AdvisorService {
             session = sessions.saveAndFlush(session);
             var saved = messages.saveAllAndFlush(List.of(
                     new AdvisorMessage(session.getId(), AdvisorMessage.Role.USER, conversation.question()),
-                    new AdvisorMessage(session.getId(), AdvisorMessage.Role.ASSISTANT, answer)));
+                    new AdvisorMessage(session.getId(), AdvisorMessage.Role.ASSISTANT, answer, model)));
             return new SessionMessages(SessionResponse.from(session), saved.stream().map(MessageResponse::from).toList());
         });
     }

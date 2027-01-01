@@ -1,5 +1,7 @@
 package com.morediv.advisor;
 
+import com.morediv.ai.AiModel;
+import com.morediv.ai.AiModelChoice;
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
 import com.anthropic.errors.AnthropicIoException;
@@ -43,7 +45,6 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeInvestmentAdvisor.class);
 
-    static final String MODEL = "claude-fable-5-2";
     /** Tool round trips per question; a normal answer needs 1 to 4. Stops a runaway loop from spending money. */
     static final int MAX_TOOL_ROUNDS = 8;
     /** A buy plan checks several stocks and may need a second try after the app rejects it. */
@@ -159,14 +160,17 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     private final AdvisorTools tools;
     private final JsonMapper json;
     private final WebSearch webSearch;
+    private final AiModelChoice modelChoice;
     private volatile AnthropicClient client;
 
     ClaudeInvestmentAdvisor(@Value("${ANTHROPIC_API_KEY:}") String apiKey, AdvisorTools tools, JsonMapper json,
+                            AiModelChoice modelChoice,
                             @Value("${advisor.web-search.enabled:true}") boolean webSearchEnabled,
                             @Value("${advisor.web-search.max-uses:}") String webSearchMaxUses) {
         this.apiKey = apiKey;
         this.tools = tools;
         this.json = json;
+        this.modelChoice = modelChoice;
         this.webSearch = WebSearch.of(webSearchEnabled, webSearchMaxUses);
     }
 
@@ -185,7 +189,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     @Override
     public <T> T planBuys(Conversation c, PlanChecker<T> checker) {
         requireAvailable();
-        var params = params(c, webSearch, true);
+        var params = params(c, webSearch, true, modelChoice.current());
         var evidence = new StringBuilder(context(c));
         boolean reminded = false;
         for (int round = 0; round <= MAX_PLAN_ROUNDS; round++) {
@@ -245,7 +249,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
     @Override
     public String reply(Conversation c) {
         requireAvailable();
-        var params = params(c, webSearch);
+        var params = params(c, webSearch, false, modelChoice.current());
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
             BetaMessage response = call(params.build());
             var stop = response.stopReason().orElse(null);
@@ -281,21 +285,29 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
 
     /** Package-private so a test can check the request without calling the API. */
     static MessageCreateParams.Builder params(Conversation c, WebSearch webSearch) {
-        return params(c, webSearch, false);
+        return params(c, webSearch, false, AiModel.DEFAULT);
     }
 
-    /** @param buyPlan a buy plan (overall only): adds its instructions and the submit_buy_plan tool */
     static MessageCreateParams.Builder params(Conversation c, WebSearch webSearch, boolean buyPlan) {
+        return params(c, webSearch, buyPlan, AiModel.DEFAULT);
+    }
+
+    /**
+     * @param buyPlan a buy plan (overall only): adds its instructions and the submit_buy_plan tool
+     * @param model   the model the user chose in the app header
+     */
+    static MessageCreateParams.Builder params(Conversation c, WebSearch webSearch, boolean buyPlan, AiModel model) {
         String scope = (c.overall() ? OVERALL_SCOPE : PORTFOLIO_SCOPE) + (buyPlan ? BUY_PLAN_SCOPE : "");
         var builder = MessageCreateParams.builder()
-                .model(MODEL)
+                .model(model.modelId())
                 .maxTokens(32_000L)
                 .system(SYSTEM_PROMPT + scope + "\n" + context(c))
-                .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
-                .fallbacksDefault()
-                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.HIGH).build())
+                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.of(model.effort())).build())
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
+        if (model.refusalFallback()) { // if a safety classifier declines, the API retries on a fallback model
+            builder.addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01).fallbacksDefault();
+        }
         builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
         if (buyPlan) {
             // No simulate_purchase: the app computes the plan's figures for all portfolios together.
@@ -523,7 +535,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                 if (client == null) {
                     client = AnthropicOkHttpClient.builder()
                             .apiKey(apiKey)
-                            .timeout(Duration.ofMinutes(10)) // high effort can think for several minutes
+                            .timeout(Duration.ofMinutes(10)) // the slower models can think for several minutes
                             .maxRetries(2)
                             .build();
                 }

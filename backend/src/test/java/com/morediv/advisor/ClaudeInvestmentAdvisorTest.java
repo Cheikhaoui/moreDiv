@@ -1,5 +1,7 @@
 package com.morediv.advisor;
 
+import com.morediv.ai.AiModel;
+import com.morediv.ai.AiModelChoice;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,7 +39,7 @@ class ClaudeInvestmentAdvisorTest {
             null, "EUR", LocalDate.of(2028, 6, 1), Instant.now());
 
     private final AdvisorTools tools = mock(AdvisorTools.class);
-    private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build(), true, "");
+    private final ClaudeInvestmentAdvisor advisor = new ClaudeInvestmentAdvisor("", tools, JsonMapper.builder().build(), new AiModelChoice(), true, "");
 
     @Test
     void requestHasTheToolsTheGoalsAndTheHistory() {
@@ -47,7 +49,9 @@ class ClaudeInvestmentAdvisorTest {
 
         var raw = ClaudeInvestmentAdvisor.params(c, ClaudeInvestmentAdvisor.WebSearch.OFF).build();
 
-        assertThat(raw.model().asString()).isEqualTo("claude-fable-5-2");
+        assertThat(raw.model().asString()).isEqualTo("claude-opus-5-6"); // the default option
+        assertThat(raw.outputConfig().orElseThrow().effort().orElseThrow().asString()).isEqualTo("medium");
+        assertThat(raw.fallbacks()).isPresent();
         assertThat(raw.tools().orElseThrow()).extracting(t -> t.betaTool().orElseThrow().name())
                 .containsExactly("get_portfolio", "get_stock_info", "search_stocks", "simulate_purchase");
         assertThat(raw.messages()).hasSize(3); // history + the question
@@ -199,6 +203,19 @@ class ClaudeInvestmentAdvisorTest {
                 new InvestmentAdvisor.PortfolioContext(1, "Main", "EUR", List.of(HOUSE)),
                 new InvestmentAdvisor.PortfolioContext(2, "US", "USD", List.of())),
                 true, null, List.of(INCOME), List.of(), "Compare my portfolios", LocalDate.of(2026, 11, 22));
+    }
+
+
+    @Test
+    void theChosenModelSetsModelAndEffortAndHaikuGetsNoFallback() {
+        var fable = ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF, true, AiModel.BEST).build();
+        assertThat(fable.model().asString()).isEqualTo("claude-fable-5-2");
+        assertThat(fable.outputConfig().orElseThrow().effort().orElseThrow().asString()).isEqualTo("high");
+        assertThat(fable.fallbacks()).isPresent();
+
+        var haiku = ClaudeInvestmentAdvisor.params(overall(), ClaudeInvestmentAdvisor.WebSearch.OFF, false, AiModel.ECONOMY).build();
+        assertThat(haiku.model().asString()).isEqualTo("claude-haiku-5-5");
+        assertThat(haiku.fallbacks()).isEmpty(); // Haiku has no server-side fallback
     }
 
     private static BetaToolUseBlock use(String name, Map<String, Object> input) {
