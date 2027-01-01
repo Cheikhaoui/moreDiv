@@ -9,7 +9,7 @@ The owner is a Java developer who is new to React, so we build the app step by s
 - **Backend:** Java 25, Spring Boot 4.1.x, Maven (wrapper), modular monolith
 - **Database:** PostgreSQL 18 + Flyway migrations (Hibernate `ddl-auto=validate`; Flyway owns the schema)
 - **Auth (later):** Spring Security + JWT
-- **AI:** Claude via the official Anthropic Java SDK (`com.anthropic:anthropic-java`), model `claude-opus-5-5`.
+- **AI:** Claude via the official Anthropic Java SDK (`com.anthropic:anthropic-java`), model `claude-fable-5-2` at high effort.
   Key from the `ANTHROPIC_API_KEY` env var or `backend/.env` (git-ignored; template in `backend/.env.example`). Used to read imported statements (`statement` feature) and for the investment assistant
   (`advisor` feature: investor profile, goals for all portfolios or one, chat sessions; Claude calls read-only Java tools in `AdvisorTools` for every number)
 - **API docs:** springdoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`)

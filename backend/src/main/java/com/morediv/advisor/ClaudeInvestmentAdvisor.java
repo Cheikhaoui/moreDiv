@@ -43,7 +43,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeInvestmentAdvisor.class);
 
-    static final String MODEL = "claude-opus-5-5";
+    static final String MODEL = "claude-fable-5-2";
     /** Tool round trips per question; a normal answer needs 1 to 4. Stops a runaway loop from spending money. */
     static final int MAX_TOOL_ROUNDS = 8;
     /** A buy plan checks several stocks and may need a second try after the app rejects it. */
@@ -289,11 +289,11 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
         String scope = (c.overall() ? OVERALL_SCOPE : PORTFOLIO_SCOPE) + (buyPlan ? BUY_PLAN_SCOPE : "");
         var builder = MessageCreateParams.builder()
                 .model(MODEL)
-                .maxTokens(16_000L)
+                .maxTokens(32_000L)
                 .system(SYSTEM_PROMPT + scope + "\n" + context(c))
                 .addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
                 .fallbacksDefault()
-                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.MEDIUM).build())
+                .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.HIGH).build())
                 // Automatic prompt caching: tool round trips and follow-up questions reuse the cached prefix.
                 .cacheControl(BetaCacheControlEphemeral.builder().build());
         builder.addTool(c.overall() ? GET_ALL_PORTFOLIOS : GET_PORTFOLIO);
@@ -523,7 +523,7 @@ class ClaudeInvestmentAdvisor implements InvestmentAdvisor {
                 if (client == null) {
                     client = AnthropicOkHttpClient.builder()
                             .apiKey(apiKey)
-                            .timeout(Duration.ofMinutes(3))
+                            .timeout(Duration.ofMinutes(10)) // high effort can think for several minutes
                             .maxRetries(2)
                             .build();
                 }
