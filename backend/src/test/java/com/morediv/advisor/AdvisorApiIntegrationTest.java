@@ -65,6 +65,7 @@ class AdvisorApiIntegrationTest {
         jdbc.update("delete from investment_goal"); // goals for all portfolios have no portfolio to cascade from
         jdbc.update("delete from investor_profile");
         jdbc.update("delete from advisor_session");
+        jdbc.update("delete from saved_buy_plan"); // kept when the portfolio goes (portfolio_id SET NULL)
         var p = send("POST", "/api/portfolios", Map.of("name", "Main", "baseCurrency", "EUR", "marginEnabled", true));
         portfolioId = ((Number) p.get("id")).longValue();
         base = "/api/portfolios/" + portfolioId;
@@ -633,6 +634,78 @@ class AdvisorApiIntegrationTest {
         client.delete().uri("/api/advisor/buy-plans/" + month).exchange().expectStatus().isNoContent();
         client.get().uri("/api/advisor/buy-plans/" + month).exchange().expectStatus().isNotFound();
         client.get().uri("/api/advisor/buy-plans/January").exchange().expectStatus().isBadRequest();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aSavedPlanIsBoughtStockByStockIntoThePortfolioAndCanBeUndone() {
+        mainWithKoAndLoan();
+        alv();
+        String month = java.time.YearMonth.now().toString();
+        String steps = "/api/advisor/buy-plans/" + month + "/steps";
+        String yesterday = LocalDate.now().minusDays(1).toString();
+        send("PUT", "/api/advisor/buy-plans/current", Map.of("plan",
+                edited(List.of(line("KO", 10, "Grower"), line("ALV.DE", 3, null))), "discussion", List.of()));
+        assertThat(get("/api/advisor/buy-plans/" + month)).containsEntry("execution", "NOT_STARTED")
+                .containsEntry("portfolioId", ((Number) portfolioId).intValue());
+
+        // KO: fewer shares than planned, at the price really paid, yesterday.
+        var afterKo = send("POST", steps, Map.of("steps", List.of(Map.of("symbol", "ko", "action", "BUY",
+                "tradeDate", yesterday, "shares", "8", "price", "69.5"))));
+        assertThat(afterKo).containsEntry("execution", "IN_PROGRESS");
+        assertThat((List<Map<String, Object>>) afterKo.get("steps")).satisfiesExactly(
+                ko -> assertThat(ko).containsEntry("symbol", "KO").containsEntry("status", "BOUGHT")
+                        .containsEntry("tradeDate", yesterday).containsEntry("cost", "556.00").containsEntry("currency", "USD"),
+                alv -> assertThat(alv).containsEntry("status", "TO_DO").containsEntry("shares", null));
+        assertThat(quantity("KO")).isEqualTo("108");
+        var buy = client.get().uri(base + "/transactions").exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<List<Map<String, Object>>>() {}).returnResult().getResponseBody()
+                .stream().filter(t -> ("Monthly plan · " + java.time.YearMonth.now().format(
+                        java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))).equals(t.get("note")))
+                .findFirst().orElseThrow();
+
+        // Started: the month's plan can no longer be replaced, and KO can't be bought twice.
+        client.put().uri("/api/advisor/buy-plans/current").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("plan", edited(List.of(line("KO", 1, null))))).exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+        client.post().uri(steps).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("steps", List.of(Map.of("symbol", "KO", "action", "SKIP"))))
+                .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+        client.post().uri(steps).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("steps", List.of(Map.of("symbol", "MSFT", "action", "SKIP"))))
+                .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+        client.post().uri(steps).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("steps", List.of(Map.of("symbol", "ALV.DE", "action", "BUY", "shares", "3"))))
+                .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.errors['steps[0].price']").exists();
+
+        // ALV.DE is new to the portfolio: buying it adds the holding, undoing removes it again.
+        send("POST", steps, Map.of("steps", List.of(Map.of("symbol", "ALV.DE", "action", "BUY",
+                "tradeDate", LocalDate.now().toString(), "shares", "3", "price", "348"))));
+        assertThat(get("/api/advisor/buy-plans/" + month)).containsEntry("execution", "DONE");
+        assertThat(quantity("ALV.DE")).isEqualTo("3");
+        var undone = client.delete().uri(steps + "/ALV.DE").exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<Map<String, Object>>() {}).returnResult().getResponseBody();
+        assertThat(undone).containsEntry("execution", "IN_PROGRESS");
+        assertThat(quantity("ALV.DE")).isNull();
+        var skipped = send("POST", steps, Map.of("steps", List.of(Map.of("symbol", "ALV.DE", "action", "SKIP"))));
+        assertThat(skipped).containsEntry("execution", "DONE");
+
+        // Deleting the BUY on the portfolio page puts KO back to do.
+        client.delete().uri(base + "/transactions/" + buy.get("id")).exchange().expectStatus().isNoContent();
+        assertThat(quantity("KO")).isEqualTo("100");
+        var plan = get("/api/advisor/buy-plans/" + month);
+        assertThat(plan).containsEntry("execution", "IN_PROGRESS");
+        assertThat((List<Map<String, Object>>) plan.get("steps")).extracting(s -> s.get("status"))
+                .containsExactly("TO_DO", "SKIPPED");
+    }
+
+    /** The holding's open quantity, e.g. "108"; null if the portfolio doesn't hold the symbol. */
+    private String quantity(String symbol) {
+        return client.get().uri(base + "/holdings").exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<List<Map<String, Object>>>() {}).returnResult().getResponseBody()
+                .stream().filter(h -> symbol.equals(h.get("symbol")))
+                .map(h -> new BigDecimal((String) h.get("quantity")).stripTrailingZeros().toPlainString())
+                .findFirst().orElse(null);
     }
 
     private Map<String, Object> request() {

@@ -75,4 +75,5 @@ export function apiUpload<T>(path: string, file: File, field = 'file') {
   form.append(field, file)
   return request<T>('POST', path, form)
 }
-export const apiDelete = (path: string) => request<void>('DELETE', path)
+/** T is void for the usual 204; some deletes answer with the changed resource. */
+export const apiDelete = <T = void>(path: string) => request<T>('DELETE', path)

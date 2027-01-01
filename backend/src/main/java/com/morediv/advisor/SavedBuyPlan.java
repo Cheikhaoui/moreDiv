@@ -65,6 +65,8 @@ class SavedBuyPlan {
         this.discussion = discussion;
     }
 
+    Long getId() { return id; }
+    Long getPortfolioId() { return portfolioId; }
     LocalDate getMonth() { return month; }
     String getPlan() { return plan; }
     String getDiscussion() { return discussion; }

@@ -361,14 +361,45 @@ export type DiscussionEntry = {
 }
 
 // Mirrors com.morediv.advisor.SavedBuyPlanResponse.
-export type SavedBuyPlan = { month: string; savedAt: string; plan: BuyPlan; discussion: DiscussionEntry[] }
+/** NOT_STARTED: nothing bought or skipped yet. DONE: every stock bought or skipped; the plan is closed. */
+export type Execution = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE'
+/** One stock of a saved plan; for a bought one, what you really got (price in the holding's currency, cost without fees). */
+export type PlanStep = {
+  symbol: string
+  status: 'TO_DO' | 'BOUGHT' | 'SKIPPED'
+  tradeDate: string | null
+  shares: string | null
+  price: string | null
+  currency: string | null
+  cost: string | null
+}
+export type SavedBuyPlan = {
+  month: string
+  savedAt: string
+  /** null once the plan's portfolio is deleted: it can't be bought then */
+  portfolioId: number | null
+  execution: Execution
+  steps: PlanStep[]
+  plan: BuyPlan
+  discussion: DiscussionEntry[]
+}
 export type SavedBuyPlanSummary = {
   month: string
   portfolioName: string
   currency: string
   totalCost: string
   stocks: number
+  execution: Execution
   savedAt: string
+}
+/** Buy: the date, shares and price you really got (priceCurrency "GBX" for pence). Skip: nothing else. */
+export type ExecuteStep = {
+  symbol: string
+  action: 'BUY' | 'SKIP'
+  tradeDate?: string
+  shares?: string | null
+  price?: string | null
+  priceCurrency?: string
 }
 
 /** The lines of a plan as shown, to send back (reasons kept, figures recomputed by the backend). */
@@ -465,5 +496,37 @@ export function useBuyPlanBudget(input: BuyPlanInput | null) {
 export function useBuyPlan() {
   return useMutation({
     mutationFn: (input: BuyPlanInput) => apiPost<BuyPlan>('/api/advisor/buy-plan', input),
+  })
+}
+
+/**
+ * Saves the answer in the month's cache entry (setQueryData: no refetch needed), refreshes the list and the
+ * portfolio (its holdings and transactions changed).
+ */
+function useAfterSteps(month: string) {
+  const queryClient = useQueryClient()
+  return (saved: SavedBuyPlan) => {
+    queryClient.setQueryData(savedKeys.month(month), saved)
+    void queryClient.invalidateQueries({ queryKey: savedKeys.all, exact: true })
+    if (saved.portfolioId !== null) void queryClient.invalidateQueries({ queryKey: portfolioKeys.detail(saved.portfolioId) })
+  }
+}
+
+/** Records stocks as bought (a BUY each in the plan's portfolio) or skipped. All or nothing. */
+export function useExecutePlan(month: string) {
+  const onSuccess = useAfterSteps(month)
+  return useMutation({
+    mutationFn: (steps: ExecuteStep[]) => apiPost<SavedBuyPlan>(`/api/advisor/buy-plans/${month}/steps`, { steps }),
+    onSuccess,
+  })
+}
+
+/** Puts a stock back to do; a buy is deleted from the portfolio again. */
+export function useUndoStep(month: string) {
+  const onSuccess = useAfterSteps(month)
+  return useMutation({
+    mutationFn: (symbol: string) =>
+      apiDelete<SavedBuyPlan>(`/api/advisor/buy-plans/${month}/steps/${encodeURIComponent(symbol)}`),
+    onSuccess,
   })
 }

@@ -133,9 +133,25 @@ class OverallAdvisorController {
         return savedPlans.saveForThisMonth(request);
     }
 
+    /** Deletes the plan only; what was bought from it stays in the portfolio. */
     @DeleteMapping("/buy-plans/{month}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deleteSavedBuyPlan(@PathVariable String month) {
         savedPlans.delete(month);
+    }
+
+    /**
+     * Records stocks of the plan as bought (a BUY each in the plan's portfolio, adding the stock if it's new)
+     * or skipped. All or nothing.
+     */
+    @PostMapping("/buy-plans/{month}/steps")
+    SavedBuyPlanResponse executeSavedBuyPlan(@PathVariable String month, @Valid @RequestBody ExecutePlanRequest request) {
+        return savedPlans.execute(month, request);
+    }
+
+    /** Puts a stock back to do; a buy is deleted from the portfolio again. */
+    @DeleteMapping("/buy-plans/{month}/steps/{symbol}")
+    SavedBuyPlanResponse undoSavedBuyPlanStep(@PathVariable String month, @PathVariable String symbol) {
+        return savedPlans.undo(month, symbol);
     }
 }
