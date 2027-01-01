@@ -82,6 +82,8 @@ export type ChatMessage = {
   id: number
   role: 'USER' | 'ASSISTANT'
   content: string
+  /** the model that wrote an answer, e.g. "Claude Opus 5.6"; null for questions and older answers */
+  model: string | null
   createdAt: string
 }
 
@@ -334,6 +336,8 @@ export type BuyPlan = {
   goals: GoalImpact[]
   /** Markdown */
   explanation: string
+  /** the model that chose the plan */
+  model: string
   notes: string[]
 }
 

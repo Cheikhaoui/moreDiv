@@ -1,5 +1,7 @@
 // Thin fetch wrapper. All backend calls go through here, so adding the JWT later is a one-line change.
 // VITE_API_BASE_URL is empty in dev (Vite proxies /api) and set to the server URL for Capacitor builds.
+import { getAiModel } from '@/lib/aiModelChoice'
+
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
 // Shape of the backend's RFC 9457 ProblemDetail error body (see com.morediv.shared.ApiExceptionHandler).
@@ -42,11 +44,13 @@ export function generalErrorOf(error: unknown): string | null {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   // FormData (file uploads) is sent as-is: the browser sets the multipart Content-Type with its boundary.
   const isForm = body instanceof FormData
+  const aiModel = getAiModel() // the model picked in the header; only the AI endpoints read it
   const response = await fetch(`${BASE_URL}${path}`, {
     method,
     headers: {
       Accept: 'application/json',
       ...(body !== undefined && !isForm && { 'Content-Type': 'application/json' }),
+      ...(aiModel && { 'X-AI-Model': aiModel }),
     },
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   })

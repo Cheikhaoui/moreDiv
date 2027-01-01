@@ -166,7 +166,7 @@ function Conversation({ sessionId, ask, available, suggestions, waitingText, blo
             </div>
           </div>
         )}
-        {messages.map((m) => <Bubble key={m.id} user={m.role === 'USER'} content={m.content} />)}
+        {messages.map((m) => <Bubble key={m.id} user={m.role === 'USER'} content={m.content} model={m.model} />)}
         {/* While waiting, show the question already (ask.variables is what was passed to mutate). */}
         {waiting && (
           <>
@@ -260,7 +260,7 @@ function SessionList({ scope, sessions, currentId, onOpen }: {
   )
 }
 
-function Bubble({ user, content }: { user: boolean; content: string }) {
+function Bubble({ user, content, model }: { user: boolean; content: string; model?: string | null }) {
   return user ? (
     <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground">
       {content}
@@ -268,6 +268,7 @@ function Bubble({ user, content }: { user: boolean; content: string }) {
   ) : (
     <div className="max-w-full rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-sm">
       <Markdown>{content}</Markdown>
+      {model && <p className="mt-1 text-xs text-muted-foreground">{model}</p>}
     </div>
   )
 }

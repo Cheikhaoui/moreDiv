@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet } from 'react-router'
 import { cn } from '@/lib/utils'
+import { ModelPicker } from '@/features/ai/ModelPicker'
 import { Logo } from './Logo'
 
 const links = [
@@ -28,6 +29,7 @@ export function AppLayout() {
               {link.label}
             </NavLink>
           ))}
+          <ModelPicker />
         </nav>
       </header>
       {/* Full width: tables of holdings and imports need the room. Forms keep their own narrow width. */}
