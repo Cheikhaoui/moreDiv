@@ -197,6 +197,41 @@ class AdvisorApiIntegrationTest {
     }
 
     @Test
+    void theModelChosenInTheHeaderIsSavedWithTheAnswerAndUnknownOptionsAreRejected() {
+        send("POST", "/api/advisor/goals", sharedGoal());
+        given(advisor.reply(any())).willReturn("Cheap answer", "Default answer");
+
+        var cheap = client.post().uri(base + "/advisor/sessions").header("X-AI-Model", "ECONOMY")
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("content", "Hi"))
+                .exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<Map<String, Object>>() {}).returnResult().getResponseBody();
+        var standard = send("POST", base + "/advisor/sessions", Map.of("content", "Hi again"));
+
+        @SuppressWarnings("unchecked")
+        var cheapMessages = (List<Map<String, Object>>) cheap.get("messages");
+        assertThat(cheapMessages).extracting(m -> m.get("model")).containsExactly(null, "Claude Haiku 5.5");
+        @SuppressWarnings("unchecked")
+        var standardMessages = (List<Map<String, Object>>) standard.get("messages");
+        assertThat(standardMessages.get(1).get("model")).isEqualTo("Claude Opus 5.6");
+
+        client.post().uri(base + "/advisor/sessions").header("X-AI-Model", "claude-fable-5-2")
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("content", "Hi"))
+                .exchange().expectStatus().isBadRequest();
+        org.mockito.BDDMockito.then(advisor).should(org.mockito.Mockito.times(2)).reply(any()); // not for the rejected one
+    }
+
+    @Test
+    void theModelOptionsAreListedWithTheDefaultMarked() {
+        var options = client.get().uri("/api/ai/models").exchange().expectStatus().isOk()
+                .expectBody(new ParameterizedTypeReference<List<Map<String, Object>>>() {}).returnResult().getResponseBody();
+        assertThat(options).extracting(o -> o.get("id"))
+                .containsExactly("ECONOMY", "BALANCED", "STANDARD", "BEST");
+        assertThat(options).filteredOn(o -> Boolean.TRUE.equals(o.get("isDefault"))).extracting(o -> o.get("model"))
+                .containsExactly("Claude Opus 5.6");
+        assertThat(options.getFirst().get("outputPricePerMillion")).isEqualTo("0.50");
+    }
+
+    @Test
     void longFirstQuestionsAreShortenedForTheTitle() {
         assertThat(AdvisorSession.title("  Is my\n\nportfolio ok?  ")).isEqualTo("Is my portfolio ok?");
         assertThat(AdvisorSession.title("x".repeat(200))).hasSize(AdvisorSession.TITLE_LENGTH).endsWith("…");

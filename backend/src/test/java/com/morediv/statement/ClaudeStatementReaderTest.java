@@ -3,6 +3,8 @@ package com.morediv.statement;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.morediv.ai.AiModel;
+import com.morediv.ai.AiModelChoice;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
@@ -11,10 +13,11 @@ class ClaudeStatementReaderTest {
 
     @Test
     void buildsAStructuredRequestWithTheDocument() {
-        var params = ClaudeStatementReader.params(new DocumentContent.Text("Date,Symbol\n2026-01-10,KO"), "trades.csv");
+        var params = ClaudeStatementReader.params(new DocumentContent.Text("Date,Symbol\n2026-01-10,KO"), "trades.csv",
+                AiModel.DEFAULT);
 
         var raw = params.rawParams();
-        assertThat(raw.model().asString()).isEqualTo("claude-fable-5-2");
+        assertThat(raw.model().asString()).isEqualTo("claude-opus-5-6");
         assertThat(raw.messages()).hasSize(1);
         // The JSON schema derived from StatementExtraction is part of the request.
         assertThat(raw.outputConfig()).isPresent();
@@ -23,7 +26,7 @@ class ClaudeStatementReaderTest {
 
     @Test
     void withoutApiKeyItFailsClearlyAndOnlyAfterCheckingTheFile() {
-        var reader = new ClaudeStatementReader("");
+        var reader = new ClaudeStatementReader("", new AiModelChoice());
 
         assertThatThrownBy(() -> reader.read(new StatementDocument("x.docx", null, new byte[] {'P', 'K', 3, 4})))
                 .isInstanceOf(UnsupportedDocumentException.class);

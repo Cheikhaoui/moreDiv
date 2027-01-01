@@ -10,12 +10,13 @@ import java.util.List;
  * @param loanUsed     borrowed for the rest; never above the budget's loan room
  * @param cashLeft     new cash not spent (whole shares only)
  * @param explanation  the AI's reasons for the plan, Markdown
+ * @param model        the model that chose the plan, e.g. "Claude Opus 5.6"
  */
 record BuyPlanResponse(BuyPlanBudget budget, List<Buy> buys, BigDecimal totalCost, BigDecimal cashUsed,
                        BigDecimal loanUsed, BigDecimal cashLeft, BigDecimal loanAfter,
                        BigDecimal loanToValueAfterPercent, BigDecimal extraAnnualInterest,
                        BigDecimal addedAnnualDividends, BigDecimal addedMonthlyDividends, AllPortfolios allPortfolios,
-                       List<GoalImpact> goals, String explanation, List<String> notes) {
+                       List<GoalImpact> goals, String explanation, String model, List<String> notes) {
 
     /**
      * @param fund               an ETF or other fund (else a single stock)

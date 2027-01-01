@@ -240,7 +240,9 @@ function PlanResult({ plan: p }: { plan: BuyPlan }) {
       )}
 
       <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium">Why these buys</p>
+        <p className="text-sm font-medium">
+          Why these buys <span className="font-normal text-muted-foreground">· chosen by {p.model}</span>
+        </p>
         <div className="text-sm"><Markdown>{p.explanation}</Markdown></div>
       </div>
 

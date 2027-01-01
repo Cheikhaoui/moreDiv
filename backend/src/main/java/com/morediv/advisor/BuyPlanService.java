@@ -1,5 +1,6 @@
 package com.morediv.advisor;
 
+import com.morediv.ai.AiModelChoice;
 import com.morediv.auth.CurrentUser;
 import com.morediv.marketdata.MarketDataProvider;
 import com.morediv.marketdata.MarketDataUnavailableException;
@@ -50,9 +51,11 @@ class BuyPlanService {
     private final InvestorProfileRepository profiles;
     private final CurrentUser currentUser;
 
+    private final AiModelChoice modelChoice;
+
     BuyPlanService(PortfolioSnapshots portfolios, AdvisorService advisorService, AdvisorTools tools,
                    MarketDataProvider marketData, InvestmentAdvisor advisor, InvestorProfileRepository profiles,
-                   CurrentUser currentUser) {
+                   CurrentUser currentUser, AiModelChoice modelChoice) {
         this.portfolios = portfolios;
         this.advisorService = advisorService;
         this.tools = tools;
@@ -60,6 +63,7 @@ class BuyPlanService {
         this.advisor = advisor;
         this.profiles = profiles;
         this.currentUser = currentUser;
+        this.modelChoice = modelChoice;
     }
 
     /** The budget alone, without the AI: cheap, for the form. */
@@ -422,7 +426,8 @@ class BuyPlanService {
         return new BuyPlanResponse(b, List.copyOf(buys), plan.totalCost(), plan.cashUsed(), plan.loanUsed(),
                 plan.cashLeft(), plan.loanAfter(), plan.loanToValueAfterPercent(), plan.extraAnnualInterest(),
                 plan.addedAnnualDividends(), plan.addedMonthlyDividends(), all,
-                goals(b, plan.addedMonthlyDividends(), report, notes), a.explanation(), List.copyOf(notes));
+                goals(b, plan.addedMonthlyDividends(), report, notes), a.explanation(),
+                modelChoice.current().displayName(), List.copyOf(notes));
     }
 
     /** Income goals that apply to the portfolio: those of all portfolios first (combined income), then its own. */
